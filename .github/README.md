@@ -71,14 +71,15 @@ cells. The user guide covers both.
 
 ## Compatibility
 
-| Release | IoT Yocto (BSP) | Linux | [mtk-zephyr](https://github.com/mtk-zephyr/mtk-zephyr) | [Genio samples](https://github.com/mtk-zephyr/samples) |
+| Release | IoT Yocto (BSP) | Linux | [MediaTek Zephyr](https://github.com/mtk-zephyr/mtk-zephyr) | [MediaTek Zephyr Samples](https://github.com/mtk-zephyr/samples) |
 |---|---|---|---|---|
-| `v26.1` | v26.1 (`rity-scarthgap-v26.1`) | 6.6.152 | `v26.1-rc1` | `v26.1-rc1` |
+| `v26.1` | v26.1 (`rity-scarthgap-v26.1`) | 6.6.152 | `v26.1` | `v26.1` |
 | `mtk-v1.0.0` | v26.0 (`rity-scarthgap-v26.0`) | 6.6.137 | `mtk-genio-v1.0.0` | `mtk-genio-v1.0.0` |
 
-For each release, the samples tag's `west.yml` pins the mtk-zephyr tag, so
+For each release, the MediaTek Zephyr Samples tag's `west.yml` pins the
+MediaTek Zephyr tag, so
 `west init -m https://github.com/mtk-zephyr/samples --mr <samples tag>` and
-`west update` reproduce the pairing, for example `--mr v26.1-rc1`.
+`west update` reproduce the pairing, for example `--mr v26.1`.
 
 ## Cells
 
@@ -124,7 +125,8 @@ in general.
 
 - [User guide](https://github.com/mtk-zephyr/genio-docs): running Zephyr
   alongside Linux with Jailhouse on Genio 510 and Genio 700 EVKs
-- [mtk-zephyr](https://github.com/mtk-zephyr/mtk-zephyr): Zephyr for MediaTek
-  Genio, and the [Genio samples](https://github.com/mtk-zephyr/samples)
+- [MediaTek Zephyr](https://github.com/mtk-zephyr/mtk-zephyr): Zephyr for
+  MediaTek Genio, and
+  [MediaTek Zephyr Samples](https://github.com/mtk-zephyr/samples)
 - [IoT Yocto](https://genio.mediatek.com/doc/iot-yocto/latest/sw/yocto/get-started.html):
   the Linux BSP for Genio
