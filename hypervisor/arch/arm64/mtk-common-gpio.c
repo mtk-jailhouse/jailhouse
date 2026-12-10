@@ -82,11 +82,16 @@ static void handle_wo_access (struct mmio_access*  mmio,
 
 
 		/* Only the bits for which access is allowed reach the register; */
-		/* writing 0 to the others leaves them unchanged.                */
+		/* writing 0 to the others leaves them unchanged. The write is    */
+		/* serialized with the read-update-write of handle_rw_access ():  */
+		/* both change the same state where a register has SET and CLR    */
+		/* forms, and a change made in between would be written back.     */
         mmio->value &= bitmap;
         if (mmio->value != 0)
         {
+            spin_lock (&lock);
             mmio_perform_access (virt_addr, mmio);
+            spin_unlock (&lock);
         }
     }
 }
