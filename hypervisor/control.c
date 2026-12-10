@@ -168,9 +168,19 @@ static void cell_resume(struct cell *cell)
 
 void cell_fail(struct cell *cell, const char *reason)
 {
+	unsigned int cpu;
+
 	cell_suspend(cell);
 	arch_cell_fail(cell);
 	cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_FAILED;
+
+	/*
+	 * Park the cell's CPUs, as making it loadable does: a suspended CPU
+	 * busy-waits until the cell is loaded or destroyed, a parked one
+	 * idles. Management of the cell suspends them again first.
+	 */
+	for_each_cpu_except(cpu, cell->cpu_set, this_cpu_id())
+		arch_park_cpu(cpu);
 
 	spin_lock(&tick_lock);
 	cell_failures++;
