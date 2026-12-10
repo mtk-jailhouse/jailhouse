@@ -151,7 +151,7 @@ void jailhouse_cell_delete_root(void)
 	root_cell = NULL;
 }
 
-/* Wake up the pollers of the state of each cell that failed, once. */
+/* Wake up the pollers of the state of each cell that failed, once per run. */
 void jailhouse_cell_notify_failures(void)
 {
 	struct cell *cell;
@@ -430,6 +430,9 @@ int jailhouse_cmd_cell_start(const char __user *arg)
 		return err;
 
 	err = jailhouse_call_arg1(JAILHOUSE_HC_CELL_START, cell->id);
+	/* a run started again in place may fail again: signal that too */
+	if (err == 0)
+		cell->failure_notified = false;
 
 	mutex_unlock(&jailhouse_lock);
 
