@@ -49,6 +49,11 @@ struct cell {
 	/** True while the cell can be loaded by the root cell. */
 	bool loadable;
 
+	/** True from the cell's failure until it is loaded, started or
+	 * destroyed. Unlike the state in the communication region, the cell
+	 * cannot write it. */
+	bool failed;
+
 	/** Pointer to next cell in the system. */
 	struct cell *next;
 

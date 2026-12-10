@@ -173,6 +173,7 @@ void cell_fail(struct cell *cell, const char *reason)
 	cell_suspend(cell);
 	arch_cell_fail(cell);
 	cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_FAILED;
+	cell->failed = true;
 
 	/*
 	 * Park the cell's CPUs, as making it loadable does: a suspended CPU
@@ -626,6 +627,7 @@ static int cell_create(struct per_cpu *cpu_data, unsigned long config_address)
 	config_commit(cell);
 
 	cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_SHUT_DOWN;
+	cell->failed = false;
 
 	last = &root_cell;
 	while (last->next)
@@ -744,6 +746,7 @@ static int cell_start(struct per_cpu *cpu_data, unsigned long id)
 	 */
 	comm_region = &cell->comm_page.comm_region;
 	memset(&cell->comm_page, 0, sizeof(cell->comm_page));
+	cell->failed = false;
 
 	comm_region->revision = COMM_REGION_ABI_REVISION;
 	memcpy(comm_region->signature, COMM_REGION_MAGIC,
@@ -799,6 +802,7 @@ static int cell_set_loadable(struct per_cpu *cpu_data, unsigned long id)
 
 	cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_SHUT_DOWN;
 	cell->loadable = true;
+	cell->failed = false;
 
 	pci_cell_reset(cell);
 	cell_reset_units(cell);
@@ -1133,6 +1137,7 @@ void panic_park(void)
 		}
 	if (cell_failed) {
 		cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_FAILED;
+		cell->failed = true;
 
 		spin_lock(&tick_lock);
 		cell_failures++;

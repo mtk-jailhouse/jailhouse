@@ -178,9 +178,7 @@ static void wdt_tick(unsigned int period_ms)
 
 	for_each_non_root_cell(cell) {
 		/* A cell that failed otherwise, e.g. on a fault, stays so. */
-		if (!cell->arch.wdt.present ||
-		    cell->comm_page.comm_region.cell_state ==
-		    JAILHOUSE_CELL_FAILED)
+		if (!cell->arch.wdt.present || cell->failed)
 			continue;
 
 		if (cell->arch.wdt.restart) {
