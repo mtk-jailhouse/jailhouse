@@ -196,12 +196,15 @@ static enum trap_return handle_arch(struct trap_context *ctx)
 
 	case SMCCC_ARCH_WORKAROUND_2:
 		if (this_cpu_data()->smccc_feat_workaround_2 < 0)
-			return ARM_SMCCC_NOT_SUPPORTED;
-		return smc_arg1(SMCCC_ARCH_WORKAROUND_2, ctx->regs[1]);
+			*ret = ARM_SMCCC_NOT_SUPPORTED;
+		else
+			*ret = smc_arg1(SMCCC_ARCH_WORKAROUND_2, ctx->regs[1]);
+		break;
 
 	default:
-		panic_printk("Unhandled SMC arch trap %lx\n", *ret);
-		return TRAP_UNHANDLED;
+		/* SMCCC: a function the callee does not know */
+		*ret = ARM_SMCCC_NOT_SUPPORTED;
+		break;
 	}
 
 	return TRAP_HANDLED;
@@ -244,7 +247,8 @@ enum trap_return handle_smc(struct trap_context *ctx)
 		break;
 
 	default:
-		ret = TRAP_UNHANDLED;
+		/* an owner the dispatcher does not serve, as SMCCC asks */
+		regs[0] = ARM_SMCCC_NOT_SUPPORTED;
 	}
 
 	arch_skip_instruction(ctx);
