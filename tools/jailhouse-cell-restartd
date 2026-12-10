@@ -101,6 +101,8 @@ class Cell:
 
     def failed(self, now):
         """Returns True if the cell is to be restarted now."""
+        if self.given_up:
+            return False    # until it runs again, see not_failed()
         self.restarts = [t for t in self.restarts if now - t < self.window]
         if len(self.restarts) >= self.limit:
             if not self.given_up:
