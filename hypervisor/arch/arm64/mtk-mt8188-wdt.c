@@ -10,7 +10,17 @@
  */
 
 #include <asm/mtk-common-wdt.h>
+#include <asm/smccc.h>
 #include <jailhouse/unit.h>
+
+/*
+ * MediaTek's audio control call. An audio cell's driver makes it once, with
+ * the DOMAIN_SIDEBANDS operation, and a cell gets only that operation. The
+ * watchdog unit already holds the audio cells' other grant to the audio
+ * subsystem, its reset.
+ */
+#define MT8188_SIP_AUDIO_CONTROL	0xc2000517
+#define MT8188_AUDIO_DOMAIN_SIDEBANDS	7
 
 static const wdt_config_descr_t mt8188_wdt_config_descr = {
 	/* the page; the registers take its first 0x100 bytes */
@@ -21,6 +31,13 @@ static const wdt_config_descr_t mt8188_wdt_config_descr = {
 
 static int mt8188_wdt_init(void)
 {
+	int err;
+
+	err = sip_register_x1_filter(MT8188_SIP_AUDIO_CONTROL,
+				     MT8188_AUDIO_DOMAIN_SIDEBANDS);
+	if (err)
+		return err;
+
 	return mtk_wdt_init(&mt8188_wdt_config_descr);
 }
 

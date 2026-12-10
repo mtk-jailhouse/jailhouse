@@ -101,7 +101,29 @@ static void trust_dispatch(struct trap_context *ctx)
 #endif
 }
 
-static bool sip_call_permitted(u32 function_id)
+/*
+ * SiP calls whose function ID does not say what they do: a cell other than
+ * the root cell may make them only with the one operation, in x1, that it
+ * needs. Registered by the units that know the firmware.
+ */
+static struct {
+	u32 function_id;
+	unsigned long x1;
+} sip_x1_filters[4];
+static unsigned int num_sip_x1_filters;
+
+int sip_register_x1_filter(u32 function_id, unsigned long x1)
+{
+	if (num_sip_x1_filters >= ARRAY_SIZE(sip_x1_filters))
+		return trace_error(-ENOMEM);
+
+	sip_x1_filters[num_sip_x1_filters].function_id = function_id;
+	sip_x1_filters[num_sip_x1_filters].x1 = x1;
+	num_sip_x1_filters++;
+	return 0;
+}
+
+static bool sip_call_permitted(u32 function_id, unsigned long x1)
 {
 	const struct jailhouse_cell_desc *config = this_cell()->config;
 	const __u32 *smc_ids = jailhouse_cell_smc_ids(config);
@@ -109,8 +131,16 @@ static bool sip_call_permitted(u32 function_id)
 
 	for (n = 0; n < config->num_smc_ids; n++)
 		if (smc_ids[n] == function_id)
-			return true;
-	return false;
+			break;
+	if (n == config->num_smc_ids)
+		return false;
+
+	if (this_cell() != &root_cell)
+		for (n = 0; n < num_sip_x1_filters; n++)
+			if (sip_x1_filters[n].function_id == function_id &&
+			    sip_x1_filters[n].x1 != x1)
+				return false;
+	return true;
 }
 
 /* reports each denied SiP call once per cell, up to a limit */
@@ -191,7 +221,7 @@ enum trap_return handle_smc(struct trap_context *ctx)
 
 	case ARM_SMCCC_OWNER_SIP:
 		stats[JAILHOUSE_CPU_STAT_VMEXITS_SMCCC]++;
-		if (sip_call_permitted(regs[0])) {
+		if (sip_call_permitted(regs[0], regs[1])) {
 			trust_dispatch(ctx);
 		} else {
 			report_denied_sip_call(regs[0]);

@@ -62,6 +62,7 @@ struct trap_context;
 extern bool sdei_available;
 
 int smccc_discover(void);
+int sip_register_x1_filter(u32 function_id, unsigned long x1);
 enum trap_return handle_smc(struct trap_context *ctx);
 
 #endif /* !__ASSEMBLY__ */
