@@ -206,10 +206,25 @@ void arm_paging_vcpu_init(struct paging_structures *pg_structs);
 static inline void arm_paging_vcpu_flush_tlbs(void)
 {
 	/*
-	 * Invalidate all stage-1 and 2 TLB entries for the current VMID
-	 * ERET will ensure completion of these ops
+	 * Invalidate all stage-1 and 2 TLB entries for the current VMID, after
+	 * the page table updates, and wait for the invalidation to complete:
+	 * only a DSB guarantees that.
+	 *
+	 * The invalidation and its DSB are done twice, as Linux does on the
+	 * Cortex-A55 (erratum 2441007), the Cortex-A78 (erratum 4193791) and
+	 * other cores: there, a completed invalidation may not yet have
+	 * completed the memory accesses made through the stale entries. The
+	 * flush is rare (cell creation, loading, start and destruction), so
+	 * it is repeated on every core.
 	 */
-	asm volatile("tlbi vmalls12e1is");
+	asm volatile(
+		"dsb ishst\n\t"
+		"tlbi vmalls12e1is\n\t"
+		"dsb ish\n\t"
+		"tlbi vmalls12e1is\n\t"
+		"dsb ish\n\t"
+		"isb\n\t"
+		: : : "memory");
 }
 
 /* Only executed on hypervisor paging struct changes */
