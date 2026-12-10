@@ -1183,11 +1183,30 @@ void panic_park(void)
 		     cell->config->name);
 
 	this_cpu_public()->failed = true;
-	for_each_cpu(cpu, cell->cpu_set)
-		if (!public_per_cpu(cpu)->failed) {
-			cell_failed = false;
-			break;
-		}
+	if (cell == &root_cell) {
+		/* the root cell fails only when all its CPUs have failed */
+		for_each_cpu(cpu, cell->cpu_set)
+			if (!public_per_cpu(cpu)->failed) {
+				cell_failed = false;
+				break;
+			}
+	} else {
+		/*
+		 * A fault is the cell's: it fails as a whole on its first
+		 * failing CPU, and its other CPUs park. They are not waited
+		 * for, so that two CPUs failing at once do not wait for each
+		 * other.
+		 */
+		spin_lock(&tick_lock);
+		cell_failed = !cell->failed;
+		cell->failed = true;
+		spin_unlock(&tick_lock);
+		if (cell_failed)
+			for_each_cpu_except(cpu, cell->cpu_set, this_cpu_id()) {
+				arch_park_cpu(cpu);
+				arch_send_event(public_per_cpu(cpu));
+			}
+	}
 	if (cell_failed) {
 		cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_FAILED;
 		cell->failed = true;
