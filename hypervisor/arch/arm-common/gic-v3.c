@@ -670,6 +670,10 @@ static enum mmio_result gicv3_handle_irq_route(struct mmio_access *mmio,
 	if (!is_spi(irq))
 		return MMIO_HANDLED;
 
+	/* the root cell's route of an SPI that another cell holds */
+	if (irqchip_root_shadow_route(mmio, irq))
+		return MMIO_HANDLED;
+
 	/*
 	 * Ignore accesses to SPIs that do not belong to the cell. This isn't
 	 * forbidden, because the guest driver may simply iterate over all

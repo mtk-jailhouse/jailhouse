@@ -105,6 +105,7 @@ u32 irqchip_queued_sgis(u32 clear);
 void irqchip_trigger_external_irq(u16 irq_id);
 
 bool irqchip_irq_in_cell(struct cell *cell, unsigned int irq_id);
+bool irqchip_root_shadow_route(struct mmio_access *mmio, unsigned int irq);
 
 /*
  * A shared IRQ stays with the root cell, also if other cells list it. Only

@@ -53,6 +53,36 @@ static struct {
 static unsigned int num_shared_irqs;
 
 /*
+ * The root cell's view of the SPIs of its configuration that another cell
+ * holds (GICv3). Its writes to their enable, configuration, priority and
+ * routing registers are kept here instead of being dropped, its reads see
+ * them, and the SPIs go back to it as it last set them when the cell is
+ * destroyed (irqchip_cell_exit). The arrays follow the distributor's layout.
+ */
+static u32 root_config_irqs[1024 / 32];
+static struct {
+	u32 isenabler[1024 / 32];
+	u32 icfgr[1024 / 16];
+	u32 ipriorityr[1024 / 4];
+	u64 irouter[1024];
+} root_shadow;
+
+enum shadow_op { SHADOW_NONE, SHADOW_SET, SHADOW_CLEAR, SHADOW_FIELDS };
+
+static bool root_shadow_used(void)
+{
+	return system_config->platform_info.arm.gic_version >= 3;
+}
+
+/* An SPI of the root cell's configuration that another cell holds now */
+static bool root_irq_held(unsigned int irq)
+{
+	return is_spi(irq) &&
+		(root_config_irqs[irq / 32] & (1U << (irq % 32))) &&
+		!irqchip_irq_in_cell(&root_cell, irq);
+}
+
+/*
  * Most of the GIC distributor writes only reconfigure the IRQs corresponding to
  * the bits of the written value, by using separate `set' and `clear' registers.
  * Such registers can be handled by setting the `is_poke' boolean, which allows
@@ -62,11 +92,13 @@ static unsigned int num_shared_irqs;
  */
 static enum mmio_result
 restrict_bitmask_access(struct mmio_access *mmio, unsigned int reg_index,
-			unsigned int bits_per_irq, bool is_poke)
+			unsigned int bits_per_irq, bool is_poke,
+			enum shadow_op op, u32 *shadow)
 {
 	struct cell *cell = this_cell();
 	unsigned int irq;
 	unsigned long access_mask = 0;
+	u32 held = 0;
 	/*
 	 * In order to avoid division, the number of bits per irq is limited
 	 * to powers of 2 for the moment.
@@ -80,11 +112,32 @@ restrict_bitmask_access(struct mmio_access *mmio, unsigned int reg_index,
 		if (irqchip_irq_in_cell(cell, first_irq + irq))
 			access_mask |= irq_bits << (irq * bits_per_irq);
 
+	/* the root cell's fields of SPIs that another cell holds: the shadow */
+	if (op != SHADOW_NONE && cell == &root_cell && root_shadow_used() &&
+	    mmio->size == 4)
+		for (irq = 0; irq < irqs_per_reg; irq++)
+			if (root_irq_held(first_irq + irq))
+				held |= irq_bits << (irq * bits_per_irq);
+
 	if (!mmio->is_write) {
 		/* Restrict the read value */
 		mmio_perform_access(gicd_base, mmio);
 		mmio->value &= access_mask;
+		if (held)
+			mmio->value |= shadow[reg_index] & held;
 		return MMIO_HANDLED;
+	}
+
+	if (held) {
+		spin_lock(&dist_lock);
+		if (op == SHADOW_SET)
+			shadow[reg_index] |= mmio->value & held;
+		else if (op == SHADOW_CLEAR)
+			shadow[reg_index] &= ~(mmio->value & held);
+		else
+			shadow[reg_index] = (shadow[reg_index] & ~held) |
+				(mmio->value & held);
+		spin_unlock(&dist_lock);
 	}
 
 	if (!is_poke) {
@@ -157,26 +210,39 @@ static enum mmio_result gic_handle_dist_access(void *arg,
 		ret = irqchip.handle_irq_target(mmio, reg - GICD_ITARGETSR);
 		break;
 
-	case REG_RANGE(GICD_ICENABLER, 32, 4):
 	case REG_RANGE(GICD_ISENABLER, 32, 4):
+		ret = restrict_bitmask_access(mmio, (reg & 0x7f) / 4, 1, true,
+					      SHADOW_SET, root_shadow.isenabler);
+		break;
+
+	case REG_RANGE(GICD_ICENABLER, 32, 4):
+		ret = restrict_bitmask_access(mmio, (reg & 0x7f) / 4, 1, true,
+					      SHADOW_CLEAR,
+					      root_shadow.isenabler);
+		break;
+
 	case REG_RANGE(GICD_ICPENDR, 32, 4):
 	case REG_RANGE(GICD_ISPENDR, 32, 4):
 	case REG_RANGE(GICD_ICACTIVER, 32, 4):
 	case REG_RANGE(GICD_ISACTIVER, 32, 4):
-		ret = restrict_bitmask_access(mmio, (reg & 0x7f) / 4, 1, true);
+		ret = restrict_bitmask_access(mmio, (reg & 0x7f) / 4, 1, true,
+					      SHADOW_NONE, NULL);
 		break;
 
 	case REG_RANGE(GICD_IGROUPR, 32, 4):
-		ret = restrict_bitmask_access(mmio, (reg & 0x7f) / 4, 1, false);
+		ret = restrict_bitmask_access(mmio, (reg & 0x7f) / 4, 1, false,
+					      SHADOW_NONE, NULL);
 		break;
 
 	case REG_RANGE(GICD_ICFGR, 64, 4):
-		ret = restrict_bitmask_access(mmio, (reg & 0xff) / 4, 2, false);
+		ret = restrict_bitmask_access(mmio, (reg & 0xff) / 4, 2, false,
+					      SHADOW_FIELDS, root_shadow.icfgr);
 		break;
 
 	case REG_RANGE(GICD_IPRIORITYR, 255, 4):
 		ret = restrict_bitmask_access(mmio, (reg & 0x3ff) / 4, 8,
-					      false);
+					      false, SHADOW_FIELDS,
+					      root_shadow.ipriorityr);
 		break;
 
 	default:
@@ -240,6 +306,23 @@ void irqchip_handle_irq(void)
 		 */
 		irqchip.eoi_irq(irq_id, handled);
 	}
+}
+
+/*
+ * The root cell's 64-bit access to the routing register of an SPI that another
+ * cell holds: kept in the shadow. Returns false for any other access.
+ */
+bool irqchip_root_shadow_route(struct mmio_access *mmio, unsigned int irq)
+{
+	if (this_cell() != &root_cell || !root_shadow_used() ||
+	    mmio->size != 8 || !root_irq_held(irq))
+		return false;
+
+	if (mmio->is_write)
+		root_shadow.irouter[irq] = mmio->value;
+	else
+		mmio->value = root_shadow.irouter[irq];
+	return true;
 }
 
 bool irqchip_irq_in_cell(struct cell *cell, unsigned int irq_id)
@@ -473,11 +556,69 @@ void irqchip_cpu_shutdown(struct public_per_cpu *cpu_public)
 	}
 }
 
+/* The SPI's state goes into the root cell's shadow as the cell takes it. */
+static void root_shadow_take(unsigned int irq)
+{
+	unsigned int pos = irq % 32, cfg = (irq % 16) * 2, prio = (irq % 4) * 8;
+	u32 bit = 1U << pos;
+
+	root_shadow.isenabler[irq / 32] &= ~bit;
+	root_shadow.isenabler[irq / 32] |=
+		mmio_read32(gicd_base + GICD_ISENABLER + irq / 32 * 4) & bit;
+	root_shadow.icfgr[irq / 16] &= ~(0x3U << cfg);
+	root_shadow.icfgr[irq / 16] |=
+		mmio_read32(gicd_base + GICD_ICFGR + irq / 16 * 4) &
+		(0x3U << cfg);
+	root_shadow.ipriorityr[irq / 4] &= ~(0xffU << prio);
+	root_shadow.ipriorityr[irq / 4] |=
+		mmio_read32(gicd_base + GICD_IPRIORITYR + irq / 4 * 4) &
+		(0xffU << prio);
+	root_shadow.irouter[irq] = mmio_read64(gicd_base + GICD_IROUTER +
+					       irq * 8);
+}
+
+/*
+ * The SPI goes back to the root cell as the shadow has it, after the cell's
+ * use masked and deactivated it. Its route moves to a CPU of the root cell if
+ * the shadow's target is not one now; a target that Linux has not brought up
+ * again yet is fine: Linux moves the interrupt when it does.
+ */
+static void root_shadow_give_back(unsigned int irq)
+{
+	unsigned int pos = irq % 32, cfg = (irq % 16) * 2, prio = (irq % 4) * 8;
+	u64 route = root_shadow.irouter[irq];
+	void *reg;
+	unsigned int cpu;
+	bool root_target = false;
+
+	spin_lock(&dist_lock);
+
+	reg = gicd_base + GICD_ICFGR + irq / 16 * 4;
+	mmio_write32(reg, (mmio_read32(reg) & ~(0x3U << cfg)) |
+		     (root_shadow.icfgr[irq / 16] & (0x3U << cfg)));
+	reg = gicd_base + GICD_IPRIORITYR + irq / 4 * 4;
+	mmio_write32(reg, (mmio_read32(reg) & ~(0xffU << prio)) |
+		     (root_shadow.ipriorityr[irq / 4] & (0xffU << prio)));
+
+	for_each_cpu(cpu, root_cell.cpu_set)
+		if ((public_per_cpu(cpu)->mpidr & MPIDR_CPUID_MASK) == route)
+			root_target = true;
+	if (!root_target)
+		route = public_per_cpu(first_cpu(root_cell.cpu_set))->mpidr;
+	mmio_write64(gicd_base + GICD_IROUTER + irq * 8, route);
+
+	if (root_shadow.isenabler[irq / 32] & (1U << pos))
+		mmio_write32(gicd_base + GICD_ISENABLER + irq / 32 * 4,
+			     1U << pos);
+
+	spin_unlock(&dist_lock);
+}
+
 static int irqchip_cell_init(struct cell *cell)
 {
 	unsigned int mnt_irq = system_config->platform_info.arm.maintenance_irq;
 	const struct jailhouse_irqchip *chip;
-	unsigned int n, pos;
+	unsigned int n, pos, irq;
 	int err;
 
 	for_each_irqchip(chip, cell->config, n) {
@@ -492,6 +633,10 @@ static int irqchip_cell_init(struct cell *cell)
 				chip->pin_bitmap[pos];
 		}
 	}
+	if (cell == &root_cell)
+		memcpy(root_config_irqs, cell->arch.irq_bitmap,
+		       sizeof(root_config_irqs));
+
 	/*
 	 * Permit direct access to all SGIs and PPIs except for those used by
 	 * the hypervisor.
@@ -513,6 +658,13 @@ static int irqchip_cell_init(struct cell *cell)
 	for (n = 0; n < num_shared_irqs; n++)
 		cell->arch.irq_bitmap[shared_irqs[n].irq_id / 32] &=
 			~(1 << (shared_irqs[n].irq_id % 32));
+
+	/* The root cell's view of the SPIs that the cell takes from it */
+	if (root_shadow_used())
+		for (irq = 32; irq < 1020; irq++)
+			if (irqchip_irq_in_cell(cell, irq) &&
+			    irqchip_irq_in_cell(&root_cell, irq))
+				root_shadow_take(irq);
 
 	for_each_irqchip(chip, cell->config, n) {
 		if (chip->address != system_config->platform_info.arm.gicd_base)
@@ -577,7 +729,7 @@ int irqchip_register_shared_irq(u16 irq_id,
 static void irqchip_cell_exit(struct cell *cell)
 {
 	const struct jailhouse_irqchip *chip;
-	unsigned int n, pos;
+	unsigned int n, pos, irq;
 
 	/* might be called by arch_shutdown while rolling back
 	 * a failed setup */
@@ -603,6 +755,19 @@ static void irqchip_cell_exit(struct cell *cell)
 		for (pos = 0; pos < ARRAY_SIZE(chip->pin_bitmap); pos++)
 			root_cell.arch.irq_bitmap[chip->pin_base / 32 + pos] &=
 				chip->pin_bitmap[pos];
+	}
+
+	/* The root cell's SPIs go back to it as it last set them. */
+	if (cell != &root_cell && root_shadow_used()) {
+		for (irq = 32; irq < 1020; irq++)
+			if (irqchip_irq_in_cell(cell, irq) &&
+			    irqchip_irq_in_cell(&root_cell, irq))
+				root_shadow_give_back(irq);
+		/*
+		 * The cell is gone: the configuration commit that follows
+		 * must not route its SPIs to its CPUs again.
+		 */
+		memset(cell->arch.irq_bitmap, 0, sizeof(cell->arch.irq_bitmap));
 	}
 
 	if (irqchip.cell_exit)
