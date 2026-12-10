@@ -62,6 +62,22 @@ void arch_park_cpu(unsigned int cpu_id)
 	resume_cpu(cpu_id);
 }
 
+u64 arch_read_counter(void)
+{
+	u64 count;
+
+	arm_read_sysreg(CNTPCT_EL0, count);
+	return count;
+}
+
+u64 arch_counter_ticks_per_ms(void)
+{
+	u32 freq;
+
+	arm_read_sysreg(CNTFRQ_EL0, freq);
+	return freq / 1000;
+}
+
 static void check_events(struct public_per_cpu *cpu_public)
 {
 	bool reset = false;

@@ -22,6 +22,9 @@
 #include <asm/control.h>
 #include <asm/spinlock.h>
 
+/* how long the hypervisor waits for a CPU to suspend before giving up */
+#define SUSPEND_TIMEOUT_MS	100
+
 enum msg_type {MSG_REQUEST, MSG_INFORMATION};
 enum failure_mode {ABORT_ON_ERROR, WARN_ON_ERROR};
 enum management_task {CELL_START, CELL_SET_LOADABLE, CELL_DESTROY};
@@ -98,16 +101,20 @@ bool cpu_id_valid(unsigned long cpu_id)
  * This service can be used to synchronize with other CPUs before performing
  * management tasks.
  *
+ * @return True if the CPU is suspended, false if it did not answer within
+ * SUSPEND_TIMEOUT_MS.
+ *
  * @note This function must not be invoked for the caller's CPU.
  *
  * @see resume_cpu
  * @see arch_reset_cpu
  * @see arch_park_cpu
  */
-static void suspend_cpu(unsigned int cpu_id)
+static bool suspend_cpu(unsigned int cpu_id)
 {
 	struct public_per_cpu *target_data = public_per_cpu(cpu_id);
 	bool target_suspended;
+	u64 start, timeout;
 
 	spin_lock(&target_data->control_lock);
 
@@ -129,9 +136,20 @@ static void suspend_cpu(unsigned int cpu_id)
 		 */
 		arch_send_event(target_data);
 
-		while (!target_data->cpu_suspended)
+		/*
+		 * A CPU may never answer. Give up after SUSPEND_TIMEOUT_MS;
+		 * the request stays, so that the CPU suspends if it ever
+		 * returns.
+		 */
+		start = arch_read_counter();
+		timeout = arch_counter_ticks_per_ms() * SUSPEND_TIMEOUT_MS;
+		while (!target_data->cpu_suspended) {
+			if (arch_read_counter() - start > timeout)
+				return false;
 			cpu_relax();
+		}
 	}
+	return true;
 }
 
 void resume_cpu(unsigned int cpu_id)
@@ -149,13 +167,22 @@ void resume_cpu(unsigned int cpu_id)
 /*
  * Suspend all CPUs assigned to the cell except the one executing
  * the function (if it is in the cell's CPU set) to prevent races.
+ * Returns -EBUSY if a CPU did not answer; the others are suspended then.
  */
-static void cell_suspend(struct cell *cell)
+static int cell_suspend(struct cell *cell)
 {
 	unsigned int cpu;
+	int err = 0;
 
 	for_each_cpu_except(cpu, cell->cpu_set, this_cpu_id())
-		suspend_cpu(cpu);
+		if (!suspend_cpu(cpu)) {
+			if (!cell->suspend_timeout_reported)
+				printk("CPU %u of cell \"%s\" does not answer\n",
+				       cpu, cell->config->name);
+			cell->suspend_timeout_reported = true;
+			err = -EBUSY;
+		}
+	return err;
 }
 
 static void cell_resume(struct cell *cell)
@@ -166,11 +193,11 @@ static void cell_resume(struct cell *cell)
 		resume_cpu(cpu);
 }
 
-void cell_fail(struct cell *cell, const char *reason)
+/* The cell's CPUs are suspended, or do not answer. */
+static void cell_set_failed(struct cell *cell, const char *reason)
 {
 	unsigned int cpu;
 
-	cell_suspend(cell);
 	arch_cell_fail(cell);
 	cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_FAILED;
 	cell->failed = true;
@@ -188,6 +215,13 @@ void cell_fail(struct cell *cell, const char *reason)
 	spin_unlock(&tick_lock);
 
 	printk("Cell \"%s\" failed: %s\n", cell->config->name, reason);
+}
+
+void cell_fail(struct cell *cell, const char *reason)
+{
+	/* a CPU that does not answer is parked when it returns */
+	cell_suspend(cell);
+	cell_set_failed(cell, reason);
 }
 
 int tick_register_handler(void (*handler)(unsigned int period_ms))
@@ -499,7 +533,10 @@ static int cell_create(struct per_cpu *cpu_data, unsigned long config_address)
 	if (cpu_data->public.cell != &root_cell)
 		return -EPERM;
 
-	cell_suspend(&root_cell);
+	if (cell_suspend(&root_cell)) {
+		err = -EBUSY;
+		goto err_resume;
+	}
 
 	if (!cell_reconfig_ok(NULL)) {
 		err = -EPERM;
@@ -628,6 +665,7 @@ static int cell_create(struct per_cpu *cpu_data, unsigned long config_address)
 
 	cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_SHUT_DOWN;
 	cell->failed = false;
+	cell->suspend_timeout_reported = false;
 
 	last = &root_cell;
 	while (last->next)
@@ -675,7 +713,10 @@ static int cell_management_prologue(enum management_task task,
 	if (cpu_data->public.cell != &root_cell)
 		return -EPERM;
 
-	cell_suspend(&root_cell);
+	if (cell_suspend(&root_cell)) {
+		cell_resume(&root_cell);
+		return -EBUSY;
+	}
 
 	for_each_cell(*cell_ptr)
 		if ((*cell_ptr)->config->id == id)
@@ -698,7 +739,19 @@ static int cell_management_prologue(enum management_task task,
 		return -EPERM;
 	}
 
-	cell_suspend(*cell_ptr);
+	/*
+	 * A cell whose CPU does not answer cannot be managed: it fails, and
+	 * the call returns -EBUSY with Linux running on.
+	 */
+	if (cell_suspend(*cell_ptr)) {
+		if (!(*cell_ptr)->failed)
+			cell_set_failed(*cell_ptr, "a CPU does not answer");
+		else
+			/* those that answered go back to their parked loop */
+			cell_resume(*cell_ptr);
+		cell_resume(&root_cell);
+		return -EBUSY;
+	}
 
 	return 0;
 }

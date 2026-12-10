@@ -30,6 +30,19 @@ struct exception_frame {
 	u64 ss;
 };
 
+u64 arch_read_counter(void)
+{
+	u32 lo, hi;
+
+	asm volatile("rdtsc" : "=a" (lo), "=d" (hi));
+	return ((u64)hi << 32) | lo;
+}
+
+u64 arch_counter_ticks_per_ms(void)
+{
+	return system_config->platform_info.x86.tsc_khz;
+}
+
 int arch_cell_create(struct cell *cell)
 {
 	int err;

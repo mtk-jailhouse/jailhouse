@@ -240,6 +240,22 @@ void arch_reset_cpu(unsigned int cpu_id);
 void arch_park_cpu(unsigned int cpu_id);
 
 /**
+ * Read a free-running counter, for the hypervisor's bounded waits.
+ *
+ * @return Value of the counter.
+ *
+ * @see arch_counter_ticks_per_ms
+ */
+u64 arch_read_counter(void);
+
+/**
+ * Get the rate of the counter that arch_read_counter() reads.
+ *
+ * @return Counter ticks per millisecond.
+ */
+u64 arch_counter_ticks_per_ms(void);
+
+/**
  * Send internal event to remote CPU.
  * @param cpu_id	ID of the target CPU.
  *

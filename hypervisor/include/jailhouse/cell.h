@@ -54,6 +54,9 @@ struct cell {
 	 * cannot write it. */
 	bool failed;
 
+	/** True once a CPU of the cell did not answer a suspend request. */
+	bool suspend_timeout_reported;
+
 	/** Pointer to next cell in the system. */
 	struct cell *next;
 
