@@ -301,6 +301,29 @@ static const struct of_device_id gic_of_match[] = {
 	{},
 };
 
+/*
+ * After a failed of_changeset_apply(), the kernel has reverted the entries
+ * that it applied before the failing one: their properties are on the
+ * node's deadprops and go with the node. Free only the others, which it did
+ * not take, and empty the changeset. No one else changes the node: it is the
+ * one that our overlay added.
+ */
+static void free_props_not_taken(struct of_changeset *ocs,
+				 struct device_node *np)
+{
+	struct of_changeset_entry *ce;
+	struct property *dead;
+
+	list_for_each_entry(ce, &ocs->entries, node) {
+		for (dead = np->deadprops; dead; dead = dead->next)
+			if (dead == ce->prop)
+				break;
+		if (!dead)
+			free_prop(ce->prop);
+	}
+	of_changeset_destroy(ocs);
+}
+
 static bool create_vpci_of_overlay(struct jailhouse_system *config)
 {
 	u32 address_cells, size_cells, gic_address_cells, gic_phandle;
@@ -454,8 +477,10 @@ static bool create_vpci_of_overlay(struct jailhouse_system *config)
 		goto out;
 	prop = NULL;
 
-	if (of_changeset_apply(&overlay_changeset) < 0)
+	if (of_changeset_apply(&overlay_changeset) < 0) {
+		free_props_not_taken(&overlay_changeset, vpci_node);
 		goto out;
+	}
 
 	/* enable the host separately, see destroy_vpci_of_overlay() */
 	of_changeset_init(&status_changeset);
