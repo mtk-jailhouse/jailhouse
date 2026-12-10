@@ -176,12 +176,34 @@ static void gicv3_clear_pending_irqs(void)
 	}
 }
 
+/*
+ * The priorities of the SGIs and of the maintenance interrupt are the
+ * hypervisor's: it signals and injects through them. Cells cannot change
+ * them (see gicv3_handle_redist_access), and a CPU starts with a known
+ * value whatever its previous owner left.
+ */
+#define GIC_HV_IRQ_PRIO		0xa0
+
+static void gicv3_set_hv_irq_prio(void *gicr)
+{
+	unsigned int mnt_irq = system_config->platform_info.arm.maintenance_irq;
+	unsigned int n;
+
+	for (n = 0; n < 16; n += 4)
+		mmio_write32(gicr + GICR_IPRIORITYR + n,
+			     GIC_HV_IRQ_PRIO * 0x01010101U);
+	mmio_write8(gicr + GICR_IPRIORITYR + mnt_irq, GIC_HV_IRQ_PRIO);
+}
+
 static void gicv3_cpu_reset(struct per_cpu *cpu_data)
 {
 	unsigned int mnt_irq = system_config->platform_info.arm.maintenance_irq;
 	void *gicr = cpu_data->public.gicr.base + GICR_SGI_BASE;
 
 	gicv3_clear_pending_irqs();
+
+	if (!sdei_available)
+		gicv3_set_hv_irq_prio(gicr);
 
 	/* Ensure all IPIs and the maintenance PPI are enabled. */
 	mmio_write32(gicr + GICR_ISENABLER, 0x0000ffff | (1 << mnt_irq));
@@ -249,8 +271,10 @@ static int gicv3_cpu_init(struct per_cpu *cpu_data)
 	if (sdei_available)
 		return 0;
 
-	/* Ensure all IPIs and the maintenance PPI are enabled. */
 	gicr = redist_base + GICR_SGI_BASE;
+	gicv3_set_hv_irq_prio(gicr);
+
+	/* Ensure all IPIs and the maintenance PPI are enabled. */
 	mmio_write32(gicr + GICR_ISENABLER, 0x0000ffff | (1 << mnt_irq));
 
 	/*
@@ -392,6 +416,35 @@ static void gicv3_handle_pending(struct public_per_cpu *cpu_public,
 		mmio->value |= pending;
 }
 
+/*
+ * A cell's write to the priority registers of its redistributor keeps the
+ * bytes of the SGIs and of the maintenance interrupt as the hypervisor set
+ * them, so that it can always stop the CPU. With SDEI, the SGIs are the
+ * cell's own.
+ */
+static void gicv3_keep_hv_irq_prio(struct public_per_cpu *cpu_public,
+				   struct mmio_access *mmio)
+{
+	unsigned int mnt_irq = system_config->platform_info.arm.maintenance_irq;
+	unsigned int first = mmio->address - (GICR_SGI_BASE + GICR_IPRIORITYR);
+	struct mmio_access cur = {
+		.address = mmio->address,
+		.size = mmio->size,
+		.is_write = false,
+	};
+	unsigned long keep = 0;
+	unsigned int n;
+
+	for (n = 0; n < mmio->size; n++)
+		if (first + n < 16 || first + n == mnt_irq)
+			keep |= 0xffUL << (n * 8);
+
+	if (keep) {
+		mmio_perform_access(cpu_public->gicr.base, &cur);
+		mmio->value = (mmio->value & ~keep) | (cur.value & keep);
+	}
+}
+
 static enum mmio_result gicv3_handle_redist_access(void *arg,
 						   struct mmio_access *mmio)
 {
@@ -434,13 +487,30 @@ static enum mmio_result gicv3_handle_redist_access(void *arg,
 		/* fall through */
 	case GICR_CTLR:
 	case GICR_STATUSR:
-	case GICR_WAKER:
-	case REG_RANGE(GICR_SGI_BASE + GICR_IPRIORITYR, 8, 4):
 	case REG_RANGE(GICR_SGI_BASE + GICR_ICFGR, 2, 4):
 		if (this_cell() != cpu_public->cell) {
 			/* ignore access to foreign redistributors */
 			return MMIO_HANDLED;
 		}
+		break;
+	case GICR_WAKER:
+		if (this_cell() != cpu_public->cell)
+			return MMIO_HANDLED;
+		/*
+		 * The hypervisor must always be able to signal and stop the
+		 * CPU, so a cell's write leaves the redistributor awake.
+		 * Linux sets the bit itself only on idle entry and only where
+		 * the GIC's security is disabled; there, its wait for the
+		 * redistributor to sleep would time out.
+		 */
+		if (mmio->is_write)
+			mmio->value &= ~GICR_WAKER_ProcessorSleep;
+		break;
+	case REG_RANGE(GICR_SGI_BASE + GICR_IPRIORITYR, 8, 4):
+		if (this_cell() != cpu_public->cell)
+			return MMIO_HANDLED;
+		if (mmio->is_write && !sdei_available)
+			gicv3_keep_hv_irq_prio(cpu_public, mmio);
 		break;
 	default:
 		/* ignore access */

@@ -43,6 +43,7 @@
 #define GICR_ICFGR		GICD_ICFGR
 
 #define GICR_TYPER_Last		(1 << 4)
+#define GICR_WAKER_ProcessorSleep	(1 << 1)
 #define GICR_PIDR2_ARCH		GICD_PIDR2_ARCH
 
 #define ICC_IAR1_EL1		SYSREG_32(0, c12, c12, 0)
