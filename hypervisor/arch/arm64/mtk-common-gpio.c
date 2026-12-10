@@ -392,7 +392,7 @@ int mtk_gpio_init (const gpio_config_descr_t*  gpio_config_descr)
             virt_addr = paging_map_device (phys_addr, gpio_config_descr->reg_size);
             if (virt_addr == NULL)
             {
-                ret = -ENOMEM;
+                return (-ENOMEM);
             }
         }
 

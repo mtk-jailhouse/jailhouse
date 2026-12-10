@@ -384,7 +384,7 @@ int mtk_clk_init (const clk_config_descr_t*  clk_config_descr)
             virt_addr = paging_map_device (phys_addr, clk_config_descr->reg_size);
             if (virt_addr == NULL)
             {
-                ret = -ENOMEM;
+                return (-ENOMEM);
             }
         }
 
