@@ -259,8 +259,11 @@ int jailhouse_cmd_cell_create(struct jailhouse_cell_create __user *arg)
 #endif
 		if (cpu_online(cpu)) {
 			err = remove_cpu(cpu);
-			if (err)
+			if (err) {
+				pr_err("jailhouse: CPU %u could not be taken "
+				       "offline: %d\n", cpu, err);
 				goto error_cpu_online;
+			}
 			cpumask_set_cpu(cpu, &offlined_cpus);
 		}
 		cpumask_clear_cpu(cpu, &root_cell->cpus_assigned);
