@@ -120,6 +120,15 @@ int mtk_check_vendor_types (const struct jailhouse_cell_desc*  config);
 
 struct jailhouse_vendor_resource;
 
+/* bits of arch_cell.mtk_dropped_reported: writes to undescribed registers */
+#define MTK_UNIT_GPIO		(1 << 0)
+#define MTK_UNIT_EINT		(1 << 1)
+#define MTK_UNIT_CLK		(1 << 2)
+/* and SET or CLR writes that name only bits the cell does not own */
+#define MTK_UNIT_GPIO_FOREIGN	(1 << 3)
+#define MTK_UNIT_EINT_FOREIGN	(1 << 4)
+#define MTK_UNIT_CLK_FOREIGN	(1 << 5)
+
 int mtk_check_vendor_base (const struct jailhouse_cell_desc*       config,
                            const struct jailhouse_vendor_resource* vendor,
                            size_t                                  bitmap_bits);

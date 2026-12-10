@@ -26,6 +26,8 @@ struct arch_cell {
 	u32 eint_bitmap [256 / 32];
 	u32 gpio_bitmap [256 / 32];
 	u32 clk_bitmap  [256 / 32];
+	/* the units whose dropped writes of the cell were reported */
+	u8 mtk_dropped_reported;
 
 	/* the MediaTek watchdog (TOPRGU): the cell's own, emulated */
 	struct {

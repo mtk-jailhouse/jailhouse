@@ -79,6 +79,7 @@ static void handle_wo_access (struct mmio_access*  mmio,
 	if (mmio->is_write)
 	{
         u32 bitmap = config_descr->addr_to_bitmap (mmio, access_descr);
+        unsigned long asked = mmio->value;
 
 
 		/* Only the bits for which access is allowed reach the register; */
@@ -92,6 +93,16 @@ static void handle_wo_access (struct mmio_access*  mmio,
             spin_lock (&lock);
             mmio_perform_access (virt_addr, mmio);
             spin_unlock (&lock);
+        }
+        else if ((asked != 0)                 &&
+                 (this_cell () != &root_cell) &&
+                 (! (this_cell ()->arch.mtk_dropped_reported & MTK_UNIT_GPIO_FOREIGN)))
+        {
+            /* A write that names only bits of others changes nothing: */
+            /* reported once per cell and unit, as a driver's mistake.  */
+            printk ("GPIO: cell \"%s\" writes only bits it does not own, ignored (0x%lx)\n",
+                    this_cell ()->config->name, block_phys + mmio->address);
+            this_cell ()->arch.mtk_dropped_reported |= MTK_UNIT_GPIO_FOREIGN;
         }
     }
 }
@@ -210,6 +221,14 @@ static enum mmio_result gpio_handle_access (void*                arg,
 					/* Simply return '0' for any read operation. */
 					mmio->value = 0;
 				}
+				else if (! (this_cell ()->arch.mtk_dropped_reported & MTK_UNIT_GPIO))
+				{
+					/* Dropped as before; reported once per cell and */
+					/* unit, so that a driver's mistake shows.        */
+					printk ("GPIO: cell \"%s\" writes to undescribed registers ignored (0x%lx)\n",
+					        this_cell ()->config->name, block_phys + mmio->address);
+					this_cell ()->arch.mtk_dropped_reported |= MTK_UNIT_GPIO;
+				}
 			}
 			break;
 	}
@@ -257,6 +276,8 @@ int mtk_gpio_cell_init (struct cell*  cell)
     {
         return (-EINVAL);
     }
+
+    cell->arch.mtk_dropped_reported &= ~(MTK_UNIT_GPIO | MTK_UNIT_GPIO_FOREIGN);
 
     if (mtk_check_vendor_types (cell->config) != 0)
     {
