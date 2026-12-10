@@ -23,6 +23,7 @@ import argparse
 import configparser
 import os
 import select
+import stat
 import subprocess
 import sys
 import time
@@ -221,6 +222,21 @@ def watch(cells):
                 f.close()
 
 
+def read_config(path):
+    """Reads the configuration, which names commands that the daemon runs:
+    only if root, or the user the daemon runs as, alone can write it."""
+    conf = configparser.ConfigParser(interpolation=None)
+    with open(path) as f:
+        st = os.fstat(f.fileno())
+        if st.st_uid not in (0, os.geteuid()):
+            raise OSError('owned by uid %d, not by root' % st.st_uid)
+        if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise OSError('writable by its group or by others (mode %04o)' %
+                          stat.S_IMODE(st.st_mode))
+        conf.read_file(f)
+    return conf
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Restart the Jailhouse cells that fail.')
@@ -229,10 +245,8 @@ def main():
                         help='configuration file (default: %(default)s)')
     args = parser.parse_args()
 
-    conf = configparser.ConfigParser(interpolation=None)
     try:
-        if not conf.read(args.config):
-            raise OSError('cannot read it')
+        conf = read_config(args.config)
         cells = {name: Cell(name, conf[name]) for name in conf.sections()}
     except (OSError, configparser.Error, KeyError, ValueError) as e:
         log('%s: %s' % (args.config, e))

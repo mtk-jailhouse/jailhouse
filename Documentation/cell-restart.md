@@ -26,7 +26,10 @@ Configuration
 -------------
 
 The daemon reads `/etc/jailhouse/cell-restart.conf`, or the file named on its
-command line. Each section names a cell by its name, not by its file:
+command line. It runs the commands that the file names, so it refuses a file
+that is not owned by root (or by the user that the daemon runs as) or that its
+group or others may write. Each section names a cell by its name, not by its
+file:
 
     [DEFAULT]
     restart_limit = 5
