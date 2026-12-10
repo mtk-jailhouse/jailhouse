@@ -401,6 +401,11 @@ static void mt8188_eint_cell_exit (struct cell*  cell)
     mtk_eint_cell_exit (cell);
 }
 
+static void mt8188_eint_cell_reset (struct cell*  cell)
+{
+    mtk_eint_cell_reset (cell);
+}
+
 static unsigned int mt8188_eint_mmio_count_regions (struct cell*  cell)
 {
     return (mtk_eint_mmio_count_regions (cell));
@@ -416,4 +421,4 @@ static void mt8188_eint_shutdown (void)
     mtk_eint_shutdown ();
 }
 
-DEFINE_UNIT (mt8188_eint, "mt8188_eint");
+DEFINE_UNIT_WITH_CELL_RESET (mt8188_eint, "mt8188_eint");

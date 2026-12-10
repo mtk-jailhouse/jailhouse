@@ -41,6 +41,7 @@ typedef struct
 
 extern int mtk_eint_cell_init (struct cell*  cell);
 extern void mtk_eint_cell_exit (struct cell*  cell);
+extern void mtk_eint_cell_reset (struct cell*  cell);
 
 extern unsigned int mtk_eint_mmio_count_regions (struct cell*  cell);
 

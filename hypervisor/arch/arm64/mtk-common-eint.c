@@ -438,6 +438,23 @@ void mtk_eint_cell_exit (struct cell*  cell)
 	}
 }
 
+/* A cell that is shut down, or started again in place, keeps its EINT    */
+/* entries. Its EINTs must not stay unmasked meanwhile: its CPUs are      */
+/* parked and take no interrupt, so an EINT of it would keep the shared   */
+/* EINT IRQ active, and Linux would get no EINT interrupt until the cell  */
+/* is started or destroyed. An EINT injected into the cell and not yet    */
+/* completed is released for the same reason.                            */
+void mtk_eint_cell_reset (struct cell*  cell)
+{
+	if ((config_descr != NULL) &&
+	    (cell != &root_cell)   &&
+	    (virt_addr != NULL))
+	{
+		mask_eints (cell->arch.eint_bitmap);
+		irqchip_release_shared_irqs (cell);
+	}
+}
+
 unsigned int mtk_eint_mmio_count_regions (struct cell*  cell)
 {
 	/* Only one MMIO EINT region handler per cell. */
