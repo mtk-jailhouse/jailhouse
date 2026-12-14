@@ -31,6 +31,10 @@
  * "jailhouse config check" checks the cells against each other.
  */
 
+/* the board's SoC: its header, and the prefix of that header's names */
+#include "mt8188.h"
+#define GENIO_SOC		MT8188
+
 #include "genio-evk.h"
 
 /* the root cell's file and name, and the start of the other cells' files */

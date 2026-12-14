@@ -25,7 +25,16 @@
 #include <jailhouse/types.h>
 #include <jailhouse/cell-config.h>
 
-#include "mt8188.h"
+/*
+ * The board's SoC. A table includes the SoC's header and defines GENIO_SOC
+ * as the prefix of that header's names, for example MT8188, before it
+ * includes this file. SOC(name) is then the SoC's name for what every Genio
+ * cell uses: SOC(UART1) is MT8188_UART1.
+ */
+#ifndef GENIO_SOC
+#error "include the SoC's header and define GENIO_SOC first, e.g. as MT8188"
+#endif
+#define SOC(name)		GENIO_CAT(GENIO_SOC, _##name)
 
 /*
  * Memory that the BSP's Jailhouse overlay withholds from Linux: the
@@ -72,8 +81,8 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
 	       "the ivshmem memory must be in the reserved memory");
 
 #define GENIO_IVSHMEM_REGION(start, size, region_flags)			\
-	MT8188_REGION(start, (start) + (size), JAILHOUSE_MEM_READ |	\
-		      (region_flags))
+	SOC(REGION)(start, (start) + (size), JAILHOUSE_MEM_READ |	\
+		    (region_flags))
 #define GENIO_IVSHMEM_REGIONS(peer, region_flags)			\
 	GENIO_IVSHMEM_REGION(GENIO_IVSHMEM, 0x1000, region_flags),	\
 	GENIO_IVSHMEM_REGION(GENIO_IVSHMEM_RW, 0xc0000,			\
@@ -109,12 +118,13 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
  *  RESOURCES(entry, ...)	pins and clock gates, as entries of
  *  GPIO_PINS(base, pin, ...)	GPIO pins (with their configuration),
  *  EINT_PINS(base, pin, ...)	EINTs and
- *  CLK_GATES(base, gate, ...)	clock gates of infracfg_ao. An entry spans
- *				128 of them from base, a multiple of 32 up to
- *				128.
+ *  CLK_GATES(base, gate, ...)	clock gates of the block that holds the
+ *				UARTs' (infracfg_ao on the MT8188). An entry
+ *				spans 128 of them from base, a multiple of 32
+ *				up to 128.
  *  WDT(reset, ...)		a watchdog of the cell's own, which may also
- *				pulse the subsystem resets listed
- *				(MT8188_TOPRGU_*_SW_RST); WDT() for none
+ *				pulse the subsystem resets listed (the SoC's
+ *				TOPRGU_*_SW_RST); WDT() for none
  * A pin or reset outside its entry fails the build with "negative width in
  * bit-field", CPUs and interrupts with a static assertion.
  */
@@ -146,18 +156,18 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
 		.bitmap = GENIO_BITMAP(from, __VA_ARGS__),		\
 	}
 #define GPIO_PINS(from, ...)						\
-	GENIO_PINS(GPIO, MT8188_GPIO, from, __VA_ARGS__)
+	GENIO_PINS(GPIO, SOC(GPIO), from, __VA_ARGS__)
 #define EINT_PINS(from, ...)						\
-	GENIO_PINS(EINT, MT8188_EINT, from, __VA_ARGS__)
+	GENIO_PINS(EINT, SOC(EINT), from, __VA_ARGS__)
 #define CLK_GATES(from, ...)						\
-	GENIO_PINS(CLK, MT8188_INFRA_CG, from, __VA_ARGS__)
+	GENIO_PINS(CLK, SOC(CG), from, __VA_ARGS__)
 /* -1 starts the list of resets, which may be empty, and sets no bit */
 #define GENIO_WDT_RESETS(...)						\
 	GENIO_FOLD(GENIO_BIT, GENIO_OR, 0, 0, -1 __VA_OPT__(,) __VA_ARGS__)
 #define WDT(...)							\
 	{								\
 		.type = JAILHOUSE_VENDOR_MTK_WDT,			\
-		.address = MT8188_TOPRGU,				\
+		.address = SOC(TOPRGU),					\
 		.base = GENIO_CHECK(!GENIO_FOLD(GENIO_OUTSIDE, GENIO_OR, \
 			-1, 25, -1 __VA_OPT__(,) __VA_ARGS__)),		\
 		.bitmap = { GENIO_WDT_RESETS(__VA_ARGS__) },		\
@@ -173,16 +183,16 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
 	}
 
 #define GENIO_UART1_REGION						\
-	MT8188_REGION(MT8188_UART1, MT8188_UART1 + MT8188_UART_SIZE,	\
-		      JAILHOUSE_MEM_READ | JAILHOUSE_MEM_WRITE |	\
-		      JAILHOUSE_MEM_IO | JAILHOUSE_MEM_IO_32 |		\
-		      JAILHOUSE_MEM_ROOTSHARED)
+	SOC(REGION)(SOC(UART1), SOC(UART1) + SOC(UART_SIZE),		\
+		    JAILHOUSE_MEM_READ | JAILHOUSE_MEM_WRITE |		\
+		    JAILHOUSE_MEM_IO | JAILHOUSE_MEM_IO_32 |		\
+		    JAILHOUSE_MEM_ROOTSHARED)
 
 /* MMIO that a cell shares with the root cell */
 #define GENIO_SHARED_MMIO(start, size)					\
-	MT8188_REGION(start, (start) + (size),				\
-		      JAILHOUSE_MEM_READ | JAILHOUSE_MEM_WRITE |	\
-		      JAILHOUSE_MEM_IO | JAILHOUSE_MEM_ROOTSHARED)
+	SOC(REGION)(start, (start) + (size),				\
+		    JAILHOUSE_MEM_READ | JAILHOUSE_MEM_WRITE |		\
+		    JAILHOUSE_MEM_IO | JAILHOUSE_MEM_ROOTSHARED)
 
 /*
  * The console descriptor is for inmates built with Jailhouse's inmate
@@ -190,13 +200,13 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
  */
 #define GENIO_UART1_CONSOLE						\
 	{								\
-		.address = MT8188_UART1,				\
+		.address = SOC(UART1),					\
 		.divider = 0x2a,	/* 38400 baud */		\
 		.type = JAILHOUSE_CON_TYPE_8250,			\
 		.flags = JAILHOUSE_CON_ACCESS_MMIO |			\
 			 JAILHOUSE_CON_REGDIST_4,			\
-		.gate_nr = MT8188_UART1_CLK_GATE,			\
-		.clock_reg = MT8188_INFRA_CG0_CLR,			\
+		.gate_nr = SOC(UART1_CLK_GATE),				\
+		.clock_reg = SOC(UART1_CLK_GATE_CLR),			\
 	}
 
 /*
@@ -216,7 +226,7 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
  */
 #define GENIO_UART1_RESOURCES						\
 	GPIO_PINS(32, 33, 34),						\
-	CLK_GATES(0, MT8188_UART1_CLK_GATE)
+	CLK_GATES(0, SOC(UART1_CLK_GATE))
 
 #define GENIO_HEADER_PINS						\
 	EINT_PINS(32, 38, 40),						\
@@ -273,7 +283,7 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
 
 #define GENIO_ALL_IRQS(first)						\
 	{								\
-		.address = MT8188_GICD,					\
+		.address = SOC(GICD),					\
 		.pin_base = (first),					\
 		.pin_bitmap = {						\
 			0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, \
@@ -291,15 +301,15 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
  * mapped.
  */
 #define GENIO_ROOT_LOW_REGIONS						\
-	(MT8188_MMIO_REGIONS,						\
-	 MT8188_BSP_MEM_REGIONS(GENIO_HV_MEM),				\
-	 MT8188_RAM(GENIO_INMATE_MEM,					\
-		    GENIO_INMATE_MEM + GENIO_INMATE_MEM_SIZE))
+	(SOC(MMIO_REGIONS),						\
+	 SOC(BSP_MEM_REGIONS)(GENIO_HV_MEM),				\
+	 SOC(RAM)(GENIO_INMATE_MEM,					\
+		  GENIO_INMATE_MEM + GENIO_INMATE_MEM_SIZE))
 #define GENIO_ROOT_MEM_REGIONS						\
 	(GENIO_UNLIST(GENIO_ROOT_LOW_REGIONS),				\
 	 GENIO_IVSHMEM_REGIONS(0, 0),					\
-	 MT8188_RAM(GENIO_IVSHMEM + GENIO_IVSHMEM_SIZE,			\
-		    GENIO_BOARD_DRAM_END))
+	 SOC(RAM)(GENIO_IVSHMEM + GENIO_IVSHMEM_SIZE,			\
+		  GENIO_BOARD_DRAM_END))
 #define GENIO_ROOT_PCI_DEVICES						\
 	(GENIO_IVSHMEM_DEVICE(0, GENIO_COUNT(struct jailhouse_memory,	\
 					     GENIO_ROOT_LOW_REGIONS)))
@@ -308,19 +318,18 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
 	 GENIO_ALL_IRQS(416), GENIO_ALL_IRQS(544), GENIO_ALL_IRQS(672),	\
 	 GENIO_ALL_IRQS(800))
 #define GENIO_ROOT_RESOURCES						\
-	(GENIO_ALL_PINS(EINT, MT8188_EINT, 0),				\
-	 GENIO_ALL_PINS(EINT, MT8188_EINT, 128),			\
-	 GENIO_ALL_PINS(GPIO, MT8188_GPIO, 0),				\
-	 GENIO_ALL_PINS(GPIO, MT8188_GPIO, 128),			\
-	 GENIO_ALL_PINS(CLK, MT8188_INFRA_CG, 0),			\
-	 GENIO_ALL_PINS(CLK, MT8188_INFRA_CG, 128),			\
+	(SOC(ROOT_EINTS)(GENIO_ALL_PINS)				\
+	 GENIO_ALL_PINS(GPIO, SOC(GPIO), 0),				\
+	 GENIO_ALL_PINS(GPIO, SOC(GPIO), 128),				\
+	 GENIO_ALL_PINS(CLK, SOC(CG), 0),				\
+	 GENIO_ALL_PINS(CLK, SOC(CG), 128),				\
 	 GENIO_ROOT_WDT)
 /* the hardware watchdog and all subsystem resets */
 #define GENIO_ROOT_WDT							\
 	{								\
 		.type = JAILHOUSE_VENDOR_MTK_WDT,			\
-		.address = MT8188_TOPRGU,				\
-		.bitmap = { MT8188_TOPRGU_SW_RST_MASK },		\
+		.address = SOC(TOPRGU),					\
+		.bitmap = { SOC(TOPRGU_SW_RST_MASK) },			\
 	}
 
 #define GENIO_ROOT_CELL(file, smc_ids)					\
@@ -357,8 +366,8 @@ static const struct {							\
 			.size = GENIO_HV_MEM_SIZE,			\
 		},							\
 		.debug_console = {					\
-			.address = MT8188_UART0,			\
-			.size = MT8188_UART_SIZE,			\
+			.address = SOC(UART0),				\
+			.size = SOC(UART_SIZE),				\
 			.type = JAILHOUSE_CON_TYPE_8250,		\
 			.flags = JAILHOUSE_CON_ACCESS_MMIO |		\
 				 JAILHOUSE_CON_REGDIST_4,		\
@@ -370,11 +379,11 @@ static const struct {							\
 			.pci_domain = 1,				\
 			.arm = {					\
 				.gic_version = 3,			\
-				.gicd_base = MT8188_GICD,		\
-				.gicr_base = MT8188_GICR,		\
-				.gicr_size = MT8188_GICR_SIZE,		\
+				.gicd_base = SOC(GICD),			\
+				.gicr_base = SOC(GICR),			\
+				.gicr_size = SOC(GICR_SIZE),		\
 				.maintenance_irq =			\
-					MT8188_GIC_MAINTENANCE_IRQ,	\
+					SOC(GIC_MAINTENANCE_IRQ),	\
 			},						\
 		},							\
 		.root_cell = {						\
@@ -450,7 +459,7 @@ static const struct {							\
 		GENIO_COMM_REGION,					\
 	},								\
 	.vendor_resources = {						\
-		CLK_GATES(0, MT8188_UART1_CLK_GATE),			\
+		CLK_GATES(0, SOC(UART1_CLK_GATE)),			\
 	},								\
 }
 
@@ -467,12 +476,12 @@ static const struct {							\
 #define GENIO_INMATE_CELL(file, cell_name, cpu_set, regions, irqs, pci, smc, \
 			  res)						\
 	GENIO_INMATE_CELL_(GENIO_ID, file, cell_name, cpu_set, regions,	\
-			   (MT8188_UART1_IRQ,				\
+			   (SOC(UART1_IRQ),				\
 			    GENIO_PCI_IRQ(GENIO_FIRST pci)		\
 			    GENIO_COMMA_IF_ANY irqs GENIO_UNPAREN irqs), \
 			   pci, smc, res)
 /* the INTx of the cell's PCI devices, or the UART's again (no-op) */
-#define GENIO_PCI_IRQ(spi)	((spi) ? (spi) + 32 : MT8188_UART1_IRQ)
+#define GENIO_PCI_IRQ(spi)	((spi) ? (spi) + 32 : SOC(UART1_IRQ))
 #define GENIO_IRQ_BASE(irqs)						\
 	(GENIO_FOLD(GENIO_IRQ, GENIO_MIN, 0, 0, GENIO_UNPAREN irqs) & ~31)
 #define GENIO_IRQ(a, b, irq)	(irq)
@@ -538,7 +547,7 @@ static const struct {							\
 	},								\
 	.irqchips = {							\
 		{							\
-			.address = MT8188_GICD,				\
+			.address = SOC(GICD),				\
 			.pin_base = GENIO_IRQ_BASE(irqs),		\
 			.pin_bitmap = {					\
 				GENIO_IRQ_BITS(irqs, 0),		\

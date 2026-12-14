@@ -45,6 +45,17 @@
 #define MT8188_EINT			0x1000b000
 #define MT8188_EINT_IRQ			(235 + 32)
 
+/*
+ * What the cells of every Genio board take from their SoC under one name
+ * (SOC() in genio-evk.h): the block of the mediated clock gates, the
+ * register that opens UART1's gate, and the root cell's entries for the
+ * EINTs, each made by entry(kind, block, first): all 256 of the one block.
+ */
+#define MT8188_CG			MT8188_INFRA_CG
+#define MT8188_UART1_CLK_GATE_CLR	MT8188_INFRA_CG0_CLR
+#define MT8188_ROOT_EINTS(entry)					\
+	entry(EINT, MT8188_EINT, 0), entry(EINT, MT8188_EINT, 128),
+
 /* The audio front end, and the blocks its drivers program */
 #define MT8188_TOPCKGEN			0x10000000
 #define MT8188_INFRACFG_AO		0x10001000
