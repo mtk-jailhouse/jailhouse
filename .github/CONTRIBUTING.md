@@ -52,8 +52,8 @@ Signed-off-by: Your Name <your.name@example.com>
 Each commit must build on its own, without warnings. The hypervisor, cells,
 inmates and tools build with `-Werror`; the driver does not, but it must
 build without warnings against the BSP kernel as well. Build against a
-Genio BSP kernel (IoT Yocto v26.1, Linux 6.6) built with the `jailhouse`
-feature, which adds the Jailhouse support of `meta-mediatek-bsp`:
+Genio BSP kernel (Linux 6.6) built with the `jailhouse` feature of IoT Yocto,
+which adds the Jailhouse support of `meta-mediatek-bsp`:
 
 ```bash
 make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KDIR=/path/to/kernel/build CONFIG_SOC=mt8188

@@ -39,14 +39,17 @@ such cells ([Documentation/cell-restart.md](../Documentation/cell-restart.md)).
 | `mtk-v1.0` | Release branch of 1.0 (tag `mtk-v1.0.0`). It takes fixes as new commits only. |
 | `master` | Mirror of upstream Jailhouse `master`. |
 
-A release is named after the IoT Yocto release it ships with. Build products
-from a release tag. IoT Yocto builds Jailhouse with the `jailhouse` recipe of
-`meta-mediatek-bsp` when the distro has the `jailhouse` feature
+A release is named after the IoT Yocto release it is made for. Build
+products from a release tag. IoT Yocto builds Jailhouse with the `jailhouse`
+recipe of `meta-mediatek-bsp` when the distro has the `jailhouse` feature
 (`DISTRO_FEATURES:append = " jailhouse"`); the recipe builds this repository
 at the tag `v26.1` with `CONFIG_SOC=mt8188` and installs the cells of the
-machine it builds for. The user guide covers the build. The release notes of
-each release list what the release adds, what it was tested with and its known
-limitations:
+machine it builds for. As of December 2026, that feature is not yet part of a
+published IoT Yocto release, and until it is, IoT Yocto v26.0, with the
+`meta-mediatek-experimental` layer, builds only the earlier release 1.0 (see
+[Compatibility](#compatibility)). The user guide covers the build. The release
+notes of each release list what the release adds, what it was tested with and
+its known limitations:
 [`Documentation/v26.1-release-notes.md`](https://github.com/mtk-jailhouse/jailhouse/blob/scarthgap/Documentation/v26.1-release-notes.md)
 on `scarthgap`, and [`Documentation/mtk-v1.0-release-notes.md`](https://github.com/mtk-jailhouse/jailhouse/blob/mtk-v1.0.0/Documentation/mtk-v1.0-release-notes.md)
 at `mtk-v1.0.0`.
@@ -73,7 +76,7 @@ cells. The user guide covers both.
 
 | Release | IoT Yocto (BSP) | Linux | [MediaTek Zephyr](https://github.com/mtk-zephyr/mtk-zephyr) | [MediaTek Zephyr Samples](https://github.com/mtk-zephyr/samples) |
 |---|---|---|---|---|
-| `v26.1` | v26.1 (`rity-scarthgap-v26.1`) | 6.6.152 | `v26.1` | `v26.1` |
+| `v26.1` | With the `jailhouse` feature, not yet part of a published release (December 2026) | 6.6.152 | `v26.1` | `v26.1` |
 | `mtk-v1.0.0` | v26.0 (`rity-scarthgap-v26.0`) | 6.6.137 | `mtk-genio-v1.0.0` | `mtk-genio-v1.0.0` |
 
 For each release, the MediaTek Zephyr Samples tag's `west.yml` pins the
