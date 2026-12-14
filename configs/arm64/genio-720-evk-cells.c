@@ -45,7 +45,8 @@
 
 /*
  * The cores, by Linux CPU number: 6 Cortex-A55 and 2 Cortex-A78, numbered
- * as on the Genio 700 and with its MPIDR values.
+ * as on the Genio 700 and with its MPIDR values. The -a78 cell takes the
+ * second A78, the -a78-smp cell both.
  */
 #define GENIO_CPU_A55_0		0
 #define GENIO_CPU_A55_1		1
@@ -79,6 +80,39 @@ GENIO_UART_DEMO_CELL("genio-720-evk-uart-demo", CPUS(GENIO_CPU_A55_3));
 
 GENIO_INMATE_CELL("genio-720-evk-zephyr", "zephyr",
 	CPUS(GENIO_CPU_A55_3),
+	REGIONS(),
+	IRQS(),
+	NO_PCI,
+	SMC_IDS(),
+	RESOURCES(GENIO_UART1_RESOURCES, GENIO_720_HEADER_GPIOS, WDT()));
+
+GENIO_INMATE_CELL("genio-720-evk-zephyr-a78", "zephyr-a78",
+	CPUS(GENIO_CPU_A78_1),
+	REGIONS(),
+	IRQS(),
+	NO_PCI,
+	SMC_IDS(),
+	RESOURCES(GENIO_UART1_RESOURCES, GENIO_720_HEADER_GPIOS, WDT()));
+
+/*
+ * Zephyr SMP: the CPUs must be the cpu nodes of mtk-zephyr's
+ * boards/mediatek/common/genio-evk-smp.dtsi, MPIDR 0x200 and 0x300 as on
+ * the Genio 510 and 700. An SMP image on other CPUs either spins before its
+ * console exists (no cpu node for its boot CPU) or panics when CPU_ON is
+ * denied. The -a78-smp cell takes both A78s, MPIDR 0x600 and 0x700; its
+ * image is the smp variant with an overlay that enables cpu6 and cpu7
+ * instead of cpu2 and cpu3.
+ */
+GENIO_INMATE_CELL("genio-720-evk-zephyr-smp", "zephyr-smp",
+	CPUS(GENIO_CPU_A55_2, GENIO_CPU_A55_3),
+	REGIONS(),
+	IRQS(),
+	NO_PCI,
+	SMC_IDS(),
+	RESOURCES(GENIO_UART1_RESOURCES, GENIO_720_HEADER_GPIOS, WDT()));
+
+GENIO_INMATE_CELL("genio-720-evk-zephyr-a78-smp", "zephyr-a78-smp",
+	CPUS(GENIO_CPU_A78_0, GENIO_CPU_A78_1),
 	REGIONS(),
 	IRQS(),
 	NO_PCI,
