@@ -35,7 +35,7 @@ such cells ([Documentation/cell-restart.md](../Documentation/cell-restart.md)).
 
 | Branch | Role |
 |---|---|
-| `scarthgap` | Default branch, for the IoT Yocto (RITY) releases on Yocto scarthgap. Development lands here, and the releases are tagged on it: `v26.1`, then fixes as `v26.1.1`. |
+| `scarthgap` | Default branch, for the IoT Yocto (RITY) releases on Yocto scarthgap. Development lands here, and the releases are tagged on it (`v26.1`); changes after a release land as new commits on the branch. |
 | `mtk-v1.0` | Release branch of 1.0 (tag `mtk-v1.0.0`). It takes fixes as new commits only. |
 | `master` | Mirror of upstream Jailhouse `master`. |
 

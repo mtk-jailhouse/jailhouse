@@ -15,8 +15,7 @@ Changes go here, not to the upstream mailing list.
 - A pull request needs one approval, from Aary Patil, Andrew Perepech or
   Felix Freimann. It is merged by rebase, so that each commit keeps its
   sign-off and the history stays linear.
-- A fix for a release lands on `scarthgap` first; the maintainers then tag
-  the fix release (`v26.1.1`).
+- A fix for a release lands on `scarthgap` first, as new commits.
 - `master`, `scarthgap` and the release branch `mtk-v1.0` are protected: no
   force-push and no deletion. `mtk-v1.0` takes changes only as new commits.
   The release tags `v*` and `mtk-v*` cannot be moved or deleted.

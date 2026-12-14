@@ -17,7 +17,7 @@ echo ""
 cd "$1" > /dev/null
 
 # Releases are tagged v<version>, after the IoT Yocto (RITY) release they
-# ship with: v26.1, v26.1.1. Upstream's v0.x tags and 1.0's mtk-v1.0.0 are
+# are made for, such as v26.1. Upstream's v0.x tags and 1.0's mtk-v1.0.0 are
 # not matched. Without such a tag, as on scarthgap before v26.1, use VERSION
 # and the commit.
 if ! git rev-parse 2>/dev/null; then
