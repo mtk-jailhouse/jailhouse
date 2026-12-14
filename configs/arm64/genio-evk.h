@@ -1,7 +1,7 @@
 /*
  * Jailhouse, a Linux-based partitioning hypervisor
  *
- * Cells for the Genio EVKs with MT8188-based SoCs (Genio 510, Genio 700)
+ * Cells for the Genio EVKs: Genio 510 and 700 (MT8188), Genio 720 (MT8189)
  *
  * Copyright (c) MediaTek Inc., 2025-2026
  *
@@ -211,8 +211,10 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
 
 /*
  * Lists for the tables:
- * GENIO_UART1_RESOURCES: the pins (GPIO 33, 34) and the clock gate of
- *   UART1, which an inmate with the UART1 console needs.
+ * GENIO_UART1_RESOURCES: the pins (GPIO 33, 34 on the MT8188 and on the
+ *   MT8189) and the clock gate of UART1, which an inmate with the UART1
+ *   console needs.
+ * For the Genio 510 and 700 only:
  * GENIO_HEADER_PINS: GPIO 38 and 40 with their EINTs, which both EVKs
  *   route to the 40-pin header, e.g. for the Zephyr samples.
  * GENIO_AFE_REGIONS: the audio front end, the clocks that its driver
@@ -220,6 +222,7 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
  *   goes through the cell's watchdog: WDT(MT8188_TOPRGU_AUDIO_SW_RST).
  * GENIO_ETDM_PINS: the eTDM pins, OUT1 4-6, 11; IN2 107-110; OUT2 114-117;
  *   IN1 125-128.
+ * For all boards:
  * GENIO_RPMSG_REGIONS: the memory of the ivshmem device, for its peer 1.
  *   They must be the first regions of the cell, which has the device as
  *   PCI(GENIO_INMATE_VPCI_SPI, GENIO_IVSHMEM_DEVICE(1, 0)).
@@ -297,8 +300,8 @@ _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
  * peer 0 of the ivshmem device.
  *
  * Not mapped, but mediated by the hypervisor: the GIC, the clock gates,
- * GPIO, EINT and the watchdog (TOPRGU). The pin configuration blocks are
- * mapped.
+ * GPIO, the watchdog (TOPRGU) and, on the MT8188, EINT. The pin
+ * configuration blocks are mapped, and so are the MT8189's EINT blocks.
  */
 #define GENIO_ROOT_LOW_REGIONS						\
 	(SOC(MMIO_REGIONS),						\
