@@ -24,11 +24,9 @@
  * hypervisor does not mediate this SoC's EINT blocks, and EINT_PINS() does
  * not build.
  *
- * The memory of genio-evk.h, which the hypervisor, the inmates and the
- * virtual PCI host use, is the Genio 510 and 700's. Linux must be kept out
- * of it; this board's device tree reserves nothing there, so an overlay has
- * to. Linux then refuses the virtual PCI host, whose memory is inside the
- * reserved range.
+ * The memory of genio-evk.h, which the hypervisor and the inmates use, is
+ * the Genio 510 and 700's. Linux must be kept out of it; this board's device
+ * tree reserves nothing there, so an overlay has to.
  *
  * GUESS: SPI 72, the interrupt of the root cell's virtual PCI host. No
  * device tree node uses it.
@@ -37,6 +35,15 @@
 /* the board's SoC: its header, and the prefix of that header's names */
 #include "mt8189.h"
 #define GENIO_SOC		MT8189
+
+/*
+ * The virtual PCI host's config space is below DRAM, not in the memory that
+ * Linux is kept out of as on the Genio 510 and 700. The boot loader of this
+ * board writes the device tree's memory node itself, so that memory cannot
+ * be cut out of the node, only reserved; and Linux lets no PCI host claim
+ * its config space or its memory inside a reserved range.
+ */
+#define GENIO_MMCONFIG		MT8189_VPCI
 
 #include "genio-evk.h"
 

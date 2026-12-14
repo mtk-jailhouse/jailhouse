@@ -62,8 +62,18 @@ _Static_assert(GENIO_HV_MEM >= GENIO_WITHHELD &&
  * at GENIO_IVSHMEM: the state table, a read-write section, and an output
  * section for each of the two peers, writable by that peer only. INTx
  * reaches each peer as SPI vpci_irq_base of its cell.
+ *
+ * The config space and the BARs that Linux places after it take 2 MiB that
+ * no cell maps. They are in the withheld memory, unless the board's table
+ * defines GENIO_MMCONFIG before it includes this file: a board whose RAM
+ * cannot have a hole there puts them outside RAM.
  */
+#ifndef GENIO_MMCONFIG
 #define GENIO_MMCONFIG		0x6b800000
+_Static_assert(GENIO_MMCONFIG >= GENIO_INMATE_MEM + GENIO_INMATE_MEM_SIZE &&
+	       GENIO_MMCONFIG + 0x200000 <= GENIO_WITHHELD_END,
+	       "the virtual PCI host must be in the withheld memory");
+#endif
 #define GENIO_IVSHMEM		0x6ba00000
 #define GENIO_IVSHMEM_SIZE	0x00100000
 #define GENIO_IVSHMEM_RW	(GENIO_IVSHMEM + 0x1000)
@@ -72,10 +82,6 @@ _Static_assert(GENIO_HV_MEM >= GENIO_WITHHELD &&
 #define GENIO_ROOT_VPCI_SPI	72
 #define GENIO_INMATE_VPCI_SPI	74
 
-/* the bus's config space, and the BARs that Linux places after it */
-_Static_assert(GENIO_MMCONFIG >= GENIO_INMATE_MEM + GENIO_INMATE_MEM_SIZE &&
-	       GENIO_MMCONFIG + 0x200000 <= GENIO_WITHHELD_END,
-	       "the virtual PCI host must be in the withheld memory");
 _Static_assert(GENIO_IVSHMEM >= GENIO_WITHHELD_END &&
 	       GENIO_IVSHMEM_OUT(2) <= GENIO_IVSHMEM + GENIO_IVSHMEM_SIZE,
 	       "the ivshmem memory must be in the reserved memory");

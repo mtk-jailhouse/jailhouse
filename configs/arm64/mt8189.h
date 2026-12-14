@@ -116,6 +116,18 @@
 #define MT8189_AUDIO_DMA		0x60000000
 #define MT8189_AUDIO_DMA_SIZE		0x00800000
 
+/*
+ * GUESS: 2 MiB below DRAM for the config space of a virtual PCI host and the
+ * BARs behind it, which no cell maps. The device tree of the SoC names
+ * nothing there. On this SoC's boards the virtual PCI host cannot be in a
+ * hole of the RAM, see genio-720-evk-cells.c.
+ */
+#define MT8189_VPCI			0x3fe00000
+#define MT8189_VPCI_SIZE		0x00200000
+
+_Static_assert(MT8189_VPCI + MT8189_VPCI_SIZE == MT8189_DRAM,
+	       "the virtual PCI host must end where DRAM starts");
+
 /* memory region initializers, identity-mapped */
 #define MT8189_REGION(start, end, region_flags)				\
 	{								\
@@ -151,12 +163,12 @@
 	MT8189_MMIO(MT8189_TOPRGU + 0x1000, 0x20000000)
 
 /*
- * Memory up to end: the BSP's RAM, with OP-TEE and the secure monitor
- * inside, and its reservations for the coprocessors and the audio DMA
- * buffers
+ * Memory up to end: what is below DRAM except the virtual PCI host, then the
+ * BSP's RAM, with OP-TEE and the secure monitor inside, and its reservations
+ * for the coprocessors and the audio DMA buffers
  */
 #define MT8189_BSP_MEM_REGIONS(end)					\
-	MT8189_RAM(0x20000000, MT8189_DRAM),				\
+	MT8189_RAM(0x20000000, MT8189_VPCI),				\
 	MT8189_RAM(MT8189_DRAM, MT8189_SCP_MEM),			\
 	MT8189_RESERVED(MT8189_SCP_MEM, MT8189_SCP_MEM_SIZE),		\
 	MT8189_RAM(MT8189_SCP_MEM + MT8189_SCP_MEM_SIZE, MT8189_APU_MEM), \
