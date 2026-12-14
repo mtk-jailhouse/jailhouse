@@ -177,7 +177,12 @@ int arch_cell_create(struct cell *cell)
 
 void arch_cell_fail(struct cell *cell)
 {
-	/* A shared IRQ injected into the cell would otherwise stay active. */
+	/*
+	 * A shared IRQ injected into the cell would otherwise stay active.
+	 * The cell's failure is recorded: make it visible before the IRQ can
+	 * come again.
+	 */
+	memory_barrier();
 	irqchip_release_shared_irqs(cell);
 }
 

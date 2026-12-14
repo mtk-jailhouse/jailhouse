@@ -198,9 +198,9 @@ static void cell_set_failed(struct cell *cell, const char *reason)
 {
 	unsigned int cpu;
 
-	arch_cell_fail(cell);
 	cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_FAILED;
 	cell->failed = true;
+	arch_cell_fail(cell);
 
 	/*
 	 * Park the cell's CPUs, as making it loadable does: a suspended CPU
@@ -1201,11 +1201,13 @@ void panic_park(void)
 		cell_failed = !cell->failed;
 		cell->failed = true;
 		spin_unlock(&tick_lock);
-		if (cell_failed)
+		if (cell_failed) {
 			for_each_cpu_except(cpu, cell->cpu_set, this_cpu_id()) {
 				arch_park_cpu(cpu);
 				arch_send_event(public_per_cpu(cpu));
 			}
+			arch_cell_fail(cell);
+		}
 	}
 	if (cell_failed) {
 		cell->comm_page.comm_region.cell_state = JAILHOUSE_CELL_FAILED;
