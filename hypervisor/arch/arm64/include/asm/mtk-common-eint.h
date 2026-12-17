@@ -17,13 +17,9 @@
 #include <jailhouse/mmio.h>
 
 
-typedef u32 (*addr_to_bitmap_fct) (struct mmio_access*  mmio,
-                                   access_descr_t       access_descr);
-
+/* The register layout of an EINT block. */
 typedef struct
 {
-    addr_to_bitmap_fct  addr_to_bitmap;
-
     const access_descr_map_t*  access_descr_map;
     const irq_descr_map_t*     irq_status_map;
 
@@ -32,11 +28,12 @@ typedef struct
 
     size_t  reg_size;
 
-    u16  irq_id;
-
     /* MASK_SET registers, one bit per EINT, for EINTs changing owner. */
     u32  mask_set_reg;
-}   eint_config_descr_t;
+}   eint_layout_t;
+
+/* The layout of the MediaTek SoCs' EINT blocks (Linux: the generic set). */
+extern const eint_layout_t mtk_eint_generic_layout;
 
 
 extern int mtk_eint_cell_init (struct cell*  cell);
@@ -45,5 +42,6 @@ extern void mtk_eint_cell_reset (struct cell*  cell);
 
 extern unsigned int mtk_eint_mmio_count_regions (struct cell*  cell);
 
-extern int mtk_eint_init (const eint_config_descr_t*  eint_config_descr);
+extern int mtk_eint_init (const eint_layout_t*  eint_config_descr,
+                          u16                   eint_irq_id);
 extern void mtk_eint_shutdown (void);
