@@ -284,6 +284,72 @@ static const access_descr_t eint_access_descr_1 [] =
     /* 0x0a10 */ ACCESS_DESCR (RAW_STA_4, RAW_STA_0, ACCESS_RO, ACCESS_ONE_BIT), ACCESS_DESCR (RAW_STA_5, RAW_STA_0, ACCESS_RO, ACCESS_ONE_BIT), ACCESS_DESCR (RAW_STA_6, RAW_STA_0, ACCESS_RO, ACCESS_ONE_BIT), ACCESS_DESCR (RAW_STA_7, RAW_STA_0, ACCESS_RO, ACCESS_ONE_BIT),
 };
 
+/* The debounce registers: word n holds EINTs 4n to 4n + 3, 8 bits each. */
+#define DBNC_DESCR(_type, _idx)  ACCESS_DESCR_WITH_IDX (_, _idx, _type, ACCESS_EIGHT_BITS)
+
+/* Access descriptor for the debounce control registers */
+static const access_descr_t eint_access_descr_dbnc_ctrl [] =
+{
+    /* 0x0500 */ DBNC_DESCR (ACCESS_RO, 0), DBNC_DESCR (ACCESS_RO, 1), DBNC_DESCR (ACCESS_RO, 2), DBNC_DESCR (ACCESS_RO, 3),
+    /* 0x0510 */ DBNC_DESCR (ACCESS_RO, 4), DBNC_DESCR (ACCESS_RO, 5), DBNC_DESCR (ACCESS_RO, 6), DBNC_DESCR (ACCESS_RO, 7),
+    /* 0x0520 */ DBNC_DESCR (ACCESS_RO, 8), DBNC_DESCR (ACCESS_RO, 9), DBNC_DESCR (ACCESS_RO, 10), DBNC_DESCR (ACCESS_RO, 11),
+    /* 0x0530 */ DBNC_DESCR (ACCESS_RO, 12), DBNC_DESCR (ACCESS_RO, 13), DBNC_DESCR (ACCESS_RO, 14), DBNC_DESCR (ACCESS_RO, 15),
+    /* 0x0540 */ DBNC_DESCR (ACCESS_RO, 16), DBNC_DESCR (ACCESS_RO, 17), DBNC_DESCR (ACCESS_RO, 18), DBNC_DESCR (ACCESS_RO, 19),
+    /* 0x0550 */ DBNC_DESCR (ACCESS_RO, 20), DBNC_DESCR (ACCESS_RO, 21), DBNC_DESCR (ACCESS_RO, 22), DBNC_DESCR (ACCESS_RO, 23),
+    /* 0x0560 */ DBNC_DESCR (ACCESS_RO, 24), DBNC_DESCR (ACCESS_RO, 25), DBNC_DESCR (ACCESS_RO, 26), DBNC_DESCR (ACCESS_RO, 27),
+    /* 0x0570 */ DBNC_DESCR (ACCESS_RO, 28), DBNC_DESCR (ACCESS_RO, 29), DBNC_DESCR (ACCESS_RO, 30), DBNC_DESCR (ACCESS_RO, 31),
+    /* 0x0580 */ DBNC_DESCR (ACCESS_RO, 32), DBNC_DESCR (ACCESS_RO, 33), DBNC_DESCR (ACCESS_RO, 34), DBNC_DESCR (ACCESS_RO, 35),
+    /* 0x0590 */ DBNC_DESCR (ACCESS_RO, 36), DBNC_DESCR (ACCESS_RO, 37), DBNC_DESCR (ACCESS_RO, 38), DBNC_DESCR (ACCESS_RO, 39),
+    /* 0x05a0 */ DBNC_DESCR (ACCESS_RO, 40), DBNC_DESCR (ACCESS_RO, 41), DBNC_DESCR (ACCESS_RO, 42), DBNC_DESCR (ACCESS_RO, 43),
+    /* 0x05b0 */ DBNC_DESCR (ACCESS_RO, 44), DBNC_DESCR (ACCESS_RO, 45), DBNC_DESCR (ACCESS_RO, 46), DBNC_DESCR (ACCESS_RO, 47),
+    /* 0x05c0 */ DBNC_DESCR (ACCESS_RO, 48), DBNC_DESCR (ACCESS_RO, 49), DBNC_DESCR (ACCESS_RO, 50), DBNC_DESCR (ACCESS_RO, 51),
+    /* 0x05d0 */ DBNC_DESCR (ACCESS_RO, 52), DBNC_DESCR (ACCESS_RO, 53), DBNC_DESCR (ACCESS_RO, 54), DBNC_DESCR (ACCESS_RO, 55),
+    /* 0x05e0 */ DBNC_DESCR (ACCESS_RO, 56), DBNC_DESCR (ACCESS_RO, 57), DBNC_DESCR (ACCESS_RO, 58), DBNC_DESCR (ACCESS_RO, 59),
+    /* 0x05f0 */ DBNC_DESCR (ACCESS_RO, 60), DBNC_DESCR (ACCESS_RO, 61), DBNC_DESCR (ACCESS_RO, 62), DBNC_DESCR (ACCESS_RO, 63),
+};
+
+/* Access descriptor for the debounce set registers */
+static const access_descr_t eint_access_descr_dbnc_set [] =
+{
+    /* 0x0600 */ DBNC_DESCR (ACCESS_WO, 0), DBNC_DESCR (ACCESS_WO, 1), DBNC_DESCR (ACCESS_WO, 2), DBNC_DESCR (ACCESS_WO, 3),
+    /* 0x0610 */ DBNC_DESCR (ACCESS_WO, 4), DBNC_DESCR (ACCESS_WO, 5), DBNC_DESCR (ACCESS_WO, 6), DBNC_DESCR (ACCESS_WO, 7),
+    /* 0x0620 */ DBNC_DESCR (ACCESS_WO, 8), DBNC_DESCR (ACCESS_WO, 9), DBNC_DESCR (ACCESS_WO, 10), DBNC_DESCR (ACCESS_WO, 11),
+    /* 0x0630 */ DBNC_DESCR (ACCESS_WO, 12), DBNC_DESCR (ACCESS_WO, 13), DBNC_DESCR (ACCESS_WO, 14), DBNC_DESCR (ACCESS_WO, 15),
+    /* 0x0640 */ DBNC_DESCR (ACCESS_WO, 16), DBNC_DESCR (ACCESS_WO, 17), DBNC_DESCR (ACCESS_WO, 18), DBNC_DESCR (ACCESS_WO, 19),
+    /* 0x0650 */ DBNC_DESCR (ACCESS_WO, 20), DBNC_DESCR (ACCESS_WO, 21), DBNC_DESCR (ACCESS_WO, 22), DBNC_DESCR (ACCESS_WO, 23),
+    /* 0x0660 */ DBNC_DESCR (ACCESS_WO, 24), DBNC_DESCR (ACCESS_WO, 25), DBNC_DESCR (ACCESS_WO, 26), DBNC_DESCR (ACCESS_WO, 27),
+    /* 0x0670 */ DBNC_DESCR (ACCESS_WO, 28), DBNC_DESCR (ACCESS_WO, 29), DBNC_DESCR (ACCESS_WO, 30), DBNC_DESCR (ACCESS_WO, 31),
+    /* 0x0680 */ DBNC_DESCR (ACCESS_WO, 32), DBNC_DESCR (ACCESS_WO, 33), DBNC_DESCR (ACCESS_WO, 34), DBNC_DESCR (ACCESS_WO, 35),
+    /* 0x0690 */ DBNC_DESCR (ACCESS_WO, 36), DBNC_DESCR (ACCESS_WO, 37), DBNC_DESCR (ACCESS_WO, 38), DBNC_DESCR (ACCESS_WO, 39),
+    /* 0x06a0 */ DBNC_DESCR (ACCESS_WO, 40), DBNC_DESCR (ACCESS_WO, 41), DBNC_DESCR (ACCESS_WO, 42), DBNC_DESCR (ACCESS_WO, 43),
+    /* 0x06b0 */ DBNC_DESCR (ACCESS_WO, 44), DBNC_DESCR (ACCESS_WO, 45), DBNC_DESCR (ACCESS_WO, 46), DBNC_DESCR (ACCESS_WO, 47),
+    /* 0x06c0 */ DBNC_DESCR (ACCESS_WO, 48), DBNC_DESCR (ACCESS_WO, 49), DBNC_DESCR (ACCESS_WO, 50), DBNC_DESCR (ACCESS_WO, 51),
+    /* 0x06d0 */ DBNC_DESCR (ACCESS_WO, 52), DBNC_DESCR (ACCESS_WO, 53), DBNC_DESCR (ACCESS_WO, 54), DBNC_DESCR (ACCESS_WO, 55),
+    /* 0x06e0 */ DBNC_DESCR (ACCESS_WO, 56), DBNC_DESCR (ACCESS_WO, 57), DBNC_DESCR (ACCESS_WO, 58), DBNC_DESCR (ACCESS_WO, 59),
+    /* 0x06f0 */ DBNC_DESCR (ACCESS_WO, 60), DBNC_DESCR (ACCESS_WO, 61), DBNC_DESCR (ACCESS_WO, 62), DBNC_DESCR (ACCESS_WO, 63),
+};
+
+/* Access descriptor for the debounce clear registers */
+static const access_descr_t eint_access_descr_dbnc_clr [] =
+{
+    /* 0x0700 */ DBNC_DESCR (ACCESS_WO, 0), DBNC_DESCR (ACCESS_WO, 1), DBNC_DESCR (ACCESS_WO, 2), DBNC_DESCR (ACCESS_WO, 3),
+    /* 0x0710 */ DBNC_DESCR (ACCESS_WO, 4), DBNC_DESCR (ACCESS_WO, 5), DBNC_DESCR (ACCESS_WO, 6), DBNC_DESCR (ACCESS_WO, 7),
+    /* 0x0720 */ DBNC_DESCR (ACCESS_WO, 8), DBNC_DESCR (ACCESS_WO, 9), DBNC_DESCR (ACCESS_WO, 10), DBNC_DESCR (ACCESS_WO, 11),
+    /* 0x0730 */ DBNC_DESCR (ACCESS_WO, 12), DBNC_DESCR (ACCESS_WO, 13), DBNC_DESCR (ACCESS_WO, 14), DBNC_DESCR (ACCESS_WO, 15),
+    /* 0x0740 */ DBNC_DESCR (ACCESS_WO, 16), DBNC_DESCR (ACCESS_WO, 17), DBNC_DESCR (ACCESS_WO, 18), DBNC_DESCR (ACCESS_WO, 19),
+    /* 0x0750 */ DBNC_DESCR (ACCESS_WO, 20), DBNC_DESCR (ACCESS_WO, 21), DBNC_DESCR (ACCESS_WO, 22), DBNC_DESCR (ACCESS_WO, 23),
+    /* 0x0760 */ DBNC_DESCR (ACCESS_WO, 24), DBNC_DESCR (ACCESS_WO, 25), DBNC_DESCR (ACCESS_WO, 26), DBNC_DESCR (ACCESS_WO, 27),
+    /* 0x0770 */ DBNC_DESCR (ACCESS_WO, 28), DBNC_DESCR (ACCESS_WO, 29), DBNC_DESCR (ACCESS_WO, 30), DBNC_DESCR (ACCESS_WO, 31),
+    /* 0x0780 */ DBNC_DESCR (ACCESS_WO, 32), DBNC_DESCR (ACCESS_WO, 33), DBNC_DESCR (ACCESS_WO, 34), DBNC_DESCR (ACCESS_WO, 35),
+    /* 0x0790 */ DBNC_DESCR (ACCESS_WO, 36), DBNC_DESCR (ACCESS_WO, 37), DBNC_DESCR (ACCESS_WO, 38), DBNC_DESCR (ACCESS_WO, 39),
+    /* 0x07a0 */ DBNC_DESCR (ACCESS_WO, 40), DBNC_DESCR (ACCESS_WO, 41), DBNC_DESCR (ACCESS_WO, 42), DBNC_DESCR (ACCESS_WO, 43),
+    /* 0x07b0 */ DBNC_DESCR (ACCESS_WO, 44), DBNC_DESCR (ACCESS_WO, 45), DBNC_DESCR (ACCESS_WO, 46), DBNC_DESCR (ACCESS_WO, 47),
+    /* 0x07c0 */ DBNC_DESCR (ACCESS_WO, 48), DBNC_DESCR (ACCESS_WO, 49), DBNC_DESCR (ACCESS_WO, 50), DBNC_DESCR (ACCESS_WO, 51),
+    /* 0x07d0 */ DBNC_DESCR (ACCESS_WO, 52), DBNC_DESCR (ACCESS_WO, 53), DBNC_DESCR (ACCESS_WO, 54), DBNC_DESCR (ACCESS_WO, 55),
+    /* 0x07e0 */ DBNC_DESCR (ACCESS_WO, 56), DBNC_DESCR (ACCESS_WO, 57), DBNC_DESCR (ACCESS_WO, 58), DBNC_DESCR (ACCESS_WO, 59),
+    /* 0x07f0 */ DBNC_DESCR (ACCESS_WO, 60), DBNC_DESCR (ACCESS_WO, 61), DBNC_DESCR (ACCESS_WO, 62), DBNC_DESCR (ACCESS_WO, 63),
+};
+
 static const access_descr_map_t  eint_access_descr_map [] =
 {
     {
@@ -295,6 +361,21 @@ static const access_descr_map_t  eint_access_descr_map [] =
         .reg_start    = REG_NAME (RAW_STA_0),
         .reg_end      = REG_NAME (RAW_STA_7) + REG_SIZE,
         .access_descr = eint_access_descr_1
+    },
+    {
+        .reg_start    = REG_NAME (DBNC_3_0),
+        .reg_end      = REG_NAME (DBNC_3_0) + (64 * REG_SIZE),
+        .access_descr = eint_access_descr_dbnc_ctrl
+    },
+    {
+        .reg_start    = REG_NAME (DBNC_SET_3_0),
+        .reg_end      = REG_NAME (DBNC_SET_3_0) + (64 * REG_SIZE),
+        .access_descr = eint_access_descr_dbnc_set
+    },
+    {
+        .reg_start    = REG_NAME (DBNC_CLR_3_0),
+        .reg_end      = REG_NAME (DBNC_CLR_3_0) + (64 * REG_SIZE),
+        .access_descr = eint_access_descr_dbnc_clr
     }
 };
 
@@ -593,15 +674,38 @@ static u32 addr_to_bitmap (unsigned int    block,
 {
     u32          idx = get_access_dist_idx (access_descr);
     struct cell* cell = this_cell ();
+    u32          owned, fields = 0;
+    unsigned int n;
 
 
-    if ((get_access_num_of_bits (access_descr) != ACCESS_ONE_BIT) ||
-        (idx >= blocks [block].words))
+    switch (get_access_num_of_bits (access_descr))
     {
-        return (0);
-    }
+        case ACCESS_ONE_BIT:
+            if (idx >= blocks [block].words)
+            {
+                return (0);
+            }
+            return (cell->arch.eint_bitmap [blocks [block].first + idx]);
 
-    return (cell->arch.eint_bitmap [blocks [block].first + idx]);
+        case ACCESS_EIGHT_BITS:
+            /* Word idx holds the EINTs 4 * idx to 4 * idx + 3. */
+            if ((idx / 8) >= blocks [block].words)
+            {
+                return (0);
+            }
+            owned = cell->arch.eint_bitmap [blocks [block].first + (idx / 8)] >> ((idx % 8) * 4);
+            for (n = 0; n < 4; n++)
+            {
+                if ((owned & (1 << n)) != 0)
+                {
+                    fields |= 0xffU << (n * 8);
+                }
+            }
+            return (fields);
+
+        default:
+            return (0);
+    }
 }
 
 static void handle_ro_access (unsigned int         block,

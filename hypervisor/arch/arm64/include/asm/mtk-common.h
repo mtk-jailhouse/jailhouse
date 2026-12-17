@@ -41,6 +41,7 @@
 #define ACCESS_TWO_BITS    (2)
 #define ACCESS_THREE_BITS  (3)
 #define ACCESS_FOUR_BITS   (4)
+#define ACCESS_EIGHT_BITS  (8)
 
 #define ACCESS_NUM_OF_BITS_MASK   ((access_descr_t) 0x000f)
 #define ACCESS_NUM_OF_BITS_SHIFT  (3)
