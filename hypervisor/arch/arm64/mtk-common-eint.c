@@ -22,6 +22,7 @@
 #include <jailhouse/paging.h>
 #include <jailhouse/percpu.h>
 #include <jailhouse/printk.h>
+#include <jailhouse/string.h>
 
 
 #define EINT_OFFSET_STA_0                   0x0000
@@ -358,10 +359,25 @@ const eint_layout_t mtk_eint_generic_layout =
 
 static spinlock_t lock;
 
-static void* virt_addr = NULL;
+/*
+ * The EINT blocks, as the root cell's entries name them: each distinct
+ * address is a block, in the order in which it first appears. The words
+ * of all blocks follow each other in a cell's eint_bitmap: block b has the
+ * words first to first + words - 1, as many as its status words that
+ * hold a line the root cell names.
+ */
+static struct
+{
+    unsigned long  phys;
+    void*          virt;
+    unsigned int   first;
+    unsigned int   words;
+}   blocks [MTK_EINT_MAX_BLOCKS];
 
-/* The block's address, as the root cell names it. */
-static unsigned long block_phys = 0;
+static unsigned int num_blocks = 0;
+
+/* The EINTs that the root cell's entries name, in the same words. */
+static u32 lines [sizeof (((struct arch_cell*) 0)->eint_bitmap) / sizeof (u32)];
 
 static bool write_reported = false;
 static bool subword_reported = false;
@@ -370,53 +386,77 @@ static const eint_layout_t*  config_descr = NULL;
 static u16                   irq_id = 0;
 
 
-static void handle_ro_access (struct mmio_access*  mmio,
+static void handle_ro_access (unsigned int         block,
+                              struct mmio_access*  mmio,
                               access_descr_t       access_descr);
-static void handle_wo_access (struct mmio_access*  mmio,
+static void handle_wo_access (unsigned int         block,
+                              struct mmio_access*  mmio,
                               access_descr_t       access_descr);
-static void handle_rw_access (struct mmio_access*  mmio,
+static void handle_rw_access (unsigned int         block,
+                              struct mmio_access*  mmio,
                               access_descr_t       access_descr);
 
 static enum mmio_result eint_handle_access (void*                arg,
                                             struct mmio_access*  mmio);
 
-static u32 addr_to_bitmap (struct mmio_access*  mmio,
-                           access_descr_t       access_descr);
+static u32 addr_to_bitmap (unsigned int    block,
+                           access_descr_t  access_descr);
 
 static struct cell* irq_target (u16  irq);
 
-static int get_phys_addr (struct cell*    cell,
-                          unsigned long*  phys_addr);
-                         
+
+static inline void* block_reg (unsigned int  block,
+                               unsigned long reg)
+{
+    return ((void*) (((unsigned long) blocks [block].virt) + reg));
+}
+
+/* The index of the block at address, or -1. */
+static int find_block (unsigned long  address)
+{
+    unsigned int b;
+
+
+    for (b = 0; b < num_blocks; b++)
+    {
+        if (blocks [b].phys == address)
+        {
+            return ((int) b);
+        }
+    }
+
+    return (-1);
+}
 
 /* The bits of the cell's EINTs in the register that access_descr names. */
-static u32 addr_to_bitmap (struct mmio_access*  mmio,
-                           access_descr_t       access_descr)
+static u32 addr_to_bitmap (unsigned int    block,
+                           access_descr_t  access_descr)
 {
     u32          idx = get_access_dist_idx (access_descr);
     struct cell* cell = this_cell ();
 
 
     if ((get_access_num_of_bits (access_descr) != ACCESS_ONE_BIT) ||
-        (idx >= ARRAY_SIZE (cell->arch.eint_bitmap)))
+        (idx >= blocks [block].words))
     {
         return (0);
     }
 
-    return (cell->arch.eint_bitmap [idx]);
+    return (cell->arch.eint_bitmap [blocks [block].first + idx]);
 }
 
-static void handle_ro_access (struct mmio_access*  mmio,
+static void handle_ro_access (unsigned int         block,
+                              struct mmio_access*  mmio,
                               access_descr_t       access_descr)
 {
 	if (! (mmio->is_write))
 	{
-        u32 bitmap = addr_to_bitmap (mmio, access_descr);
+        u32 bitmap = addr_to_bitmap (block, access_descr);
 
 
         if (bitmap != 0)
         {
-            mmio_perform_access (virt_addr, mmio);
+            mmio_perform_access (blocks [block].virt, mmio);
 
       		/* Only allow the bits for which access is allowed. */
 	    	mmio->value &= bitmap;
@@ -428,12 +468,13 @@ static void handle_ro_access (struct mmio_access*  mmio,
     }
 }
 
-static void handle_wo_access (struct mmio_access*  mmio,
+static void handle_wo_access (unsigned int         block,
+                              struct mmio_access*  mmio,
                               access_descr_t       access_descr)
 {
 	if (mmio->is_write)
 	{
-        u32 bitmap = addr_to_bitmap (mmio, access_descr);
+        u32 bitmap = addr_to_bitmap (block, access_descr);
         unsigned long asked = mmio->value;
 
 
@@ -446,7 +487,7 @@ static void handle_wo_access (struct mmio_access*  mmio,
         if (mmio->value != 0)
         {
             spin_lock (&lock);
-            mmio_perform_access (virt_addr, mmio);
+            mmio_perform_access (blocks [block].virt, mmio);
             spin_unlock (&lock);
         }
         else if ((asked != 0)                 &&
@@ -456,22 +497,23 @@ static void handle_wo_access (struct mmio_access*  mmio,
             /* A write that names only bits of others changes nothing: */
             /* reported once per cell and unit, as a driver's mistake.  */
             printk ("EINT: cell \"%s\" writes only bits it does not own, ignored (0x%lx)\n",
-                    this_cell ()->config->name, block_phys + mmio->address);
+                    this_cell ()->config->name, blocks [block].phys + mmio->address);
             this_cell ()->arch.mtk_dropped_reported |= MTK_UNIT_EINT_FOREIGN;
         }
     }
 }
 
-static void handle_rw_access (struct mmio_access*  mmio,
+static void handle_rw_access (unsigned int         block,
+                              struct mmio_access*  mmio,
                               access_descr_t       access_descr)
 {
     if (! (mmio->is_write))
     {
-        handle_ro_access (mmio, access_descr);
+        handle_ro_access (block, mmio, access_descr);
     }
     else
     {
-    	u32 bitmap = addr_to_bitmap (mmio, access_descr);
+    	u32 bitmap = addr_to_bitmap (block, access_descr);
 
 
         /* Only the bits for which access is allowed are written; */
@@ -490,11 +532,11 @@ static void handle_rw_access (struct mmio_access*  mmio,
             /* since the read-update-write operation must be atomic. In addition, this    */
             /* MMIO write operation could be executed from multiple cells simmultanously. */
 	        spin_lock (&lock);
-	        mmio_perform_access (virt_addr, &curr_mmio);
+	        mmio_perform_access (blocks [block].virt, &curr_mmio);
 
             mmio->value |= (curr_mmio.value & ~ (bitmap));
 
-            mmio_perform_access (virt_addr, mmio);
+            mmio_perform_access (blocks [block].virt, mmio);
         	spin_unlock (&lock);
         }
     }
@@ -503,6 +545,7 @@ static void handle_rw_access (struct mmio_access*  mmio,
 static enum mmio_result eint_handle_access (void*                arg,
                                             struct mmio_access*  mmio)
 {
+    unsigned int   block = (unsigned int) (unsigned long) arg;
     access_descr_t access_descr;
 
 
@@ -524,7 +567,7 @@ static enum mmio_result eint_handle_access (void*                arg,
 			if (! subword_reported)
 			{
 				printk ("EINT: root cell's %u-byte access to 0x%lx ignored\n",
-				        mmio->size, block_phys + mmio->address);
+				        mmio->size, blocks [block].phys + mmio->address);
 				subword_reported = true;
 			}
 			if (! (mmio->is_write))
@@ -541,15 +584,15 @@ static enum mmio_result eint_handle_access (void*                arg,
 	switch (get_access_type (access_descr))
 	{
         case ACCESS_RO:
-            handle_ro_access (mmio, access_descr);
+            handle_ro_access (block, mmio, access_descr);
             break;
 
         case ACCESS_WO:
-            handle_wo_access (mmio, access_descr);
+            handle_wo_access (block, mmio, access_descr);
             break;
 
         case ACCESS_RW:
-            handle_rw_access (mmio, access_descr);
+            handle_rw_access (block, mmio, access_descr);
             break;
 
         default:
@@ -560,12 +603,12 @@ static enum mmio_result eint_handle_access (void*                arg,
 				/* they may control pins of other cells.            */
 				if (! (mmio->is_write))
 				{
-					mmio_perform_access (virt_addr, mmio);
+					mmio_perform_access (blocks [block].virt, mmio);
 				}
 				else if (! write_reported)
 				{
 					printk ("EINT: root cell writes to undescribed registers ignored (0x%lx)\n",
-					        block_phys + mmio->address);
+					        blocks [block].phys + mmio->address);
 					write_reported = true;
 				}
 			}
@@ -581,7 +624,7 @@ static enum mmio_result eint_handle_access (void*                arg,
 					/* Dropped as before; reported once per cell and */
 					/* unit, so that a driver's mistake shows.        */
 					printk ("EINT: cell \"%s\" writes to undescribed registers ignored (0x%lx)\n",
-					        this_cell ()->config->name, block_phys + mmio->address);
+					        this_cell ()->config->name, blocks [block].phys + mmio->address);
 					this_cell ()->arch.mtk_dropped_reported |= MTK_UNIT_EINT;
 				}
 			}
@@ -591,33 +634,46 @@ static enum mmio_result eint_handle_access (void*                arg,
 	return (MMIO_HANDLED);
 }
 
+/*
+ * The cell that gets the EINT IRQ: the blocks are read in their order, and
+ * in the first status word with a pending EINT that the root cell's entries
+ * name, the first cell of the cell list that owns one wins. The list
+ * starts with the root cell.
+ */
 static struct cell* irq_target (u16  irq)
 {
-    u32          eint_sta;
-    size_t       idx = 0;
+    u32          eint_sta = 0;
+    unsigned int b, w = 0;
     struct cell* cell;
 
 
-    if ((virt_addr == NULL)               ||
+    if ((num_blocks == 0) ||
         (irq != irq_id))
 	{
         return (NULL);
     }
 
-    while (idx < config_descr->irq_status_map_size)
+    for (b = 0; b < num_blocks; b++)
     {
-        /* Find the source for the EINT interrupt. */
-        eint_sta = mmio_read32 ((void*) (((unsigned long) virt_addr) + config_descr->irq_status_map [idx].reg)) & config_descr->irq_status_map [idx].mask;
-        if (eint_sta != 0)
+        for (w = 0; w < blocks [b].words; w++)
         {
-            /* We found an EINT status which indicated an asserted interrupt. */
-            break;
+            /* Find the source for the EINT interrupt. */
+            eint_sta = mmio_read32 (block_reg (b, config_descr->irq_status_map [w].reg)) &
+                       config_descr->irq_status_map [w].mask &
+                       lines [blocks [b].first + w];
+            if (eint_sta != 0)
+            {
+                break;
+            }
         }
 
-        idx++;
+        if (eint_sta != 0)
+        {
+            break;
+        }
     }
 
-    if (idx >= config_descr->irq_status_map_size)
+    if (eint_sta == 0)
     {
         /* Didn't find an EINT source. Let the standard */
         /* IRQ handler do the work.                     */
@@ -629,7 +685,7 @@ static struct cell* irq_target (u16  irq)
     /* irqchip_register_shared_irq ().                              */
     for_each_cell (cell)
     {
-        if ((cell->arch.eint_bitmap [idx] & eint_sta) != 0)
+        if ((cell->arch.eint_bitmap [blocks [b].first + w] & eint_sta) != 0)
         {
             /* Found a cell which can handle this EINT interrupt. */
             break;
@@ -640,8 +696,8 @@ static struct cell* irq_target (u16  irq)
     /* do not keep the EINT IRQ asserted until the cell is destroyed.     */
     if ((cell != NULL) && (cell->failed))
     {
-        mmio_write32 ((void*) (((unsigned long) virt_addr) + config_descr->mask_set_reg + (idx * sizeof (u32))),
-                      cell->arch.eint_bitmap [idx] & eint_sta);
+        mmio_write32 (block_reg (b, config_descr->mask_set_reg + (w * sizeof (u32))),
+                      cell->arch.eint_bitmap [blocks [b].first + w] & eint_sta);
         return (NULL);
     }
 
@@ -649,54 +705,112 @@ static struct cell* irq_target (u16  irq)
     return (cell);
 }
 
-static int get_phys_addr (struct cell*    cell,
-                          unsigned long*  phys_addr)
+/* Mask the EINTs in bitmap, which change their owner. */
+static void mask_eints (const u32*  bitmap)
 {
-	unsigned int                   cnt;
+	unsigned int b, w;
+
+
+	for (b = 0; b < num_blocks; b++)
+	{
+		for (w = 0; w < blocks [b].words; w++)
+		{
+			if (bitmap [blocks [b].first + w] != 0)
+			{
+				mmio_write32 (block_reg (b, config_descr->mask_set_reg + (w * sizeof (u32))),
+				              bitmap [blocks [b].first + w]);
+			}
+		}
+	}
+}
+
+/*
+ * Takes the blocks from the root cell's entries: their addresses, their
+ * order, how many status words each has, and the EINTs named.
+ */
+static int find_blocks (void)
+{
 	const struct jailhouse_vendor_resource* vendor;
+	unsigned int                            cnt, b, pos, words;
+	int                                     found;
 
 
-    (*phys_addr) = 0;
-
-    FOR_EACH_VENDOR (vendor, cell->config, cnt)
+	FOR_EACH_VENDOR (vendor, root_cell.config, cnt)
 	{
 		if (vendor->type != JAILHOUSE_VENDOR_MTK_EINT)
 		{
 			continue;
 		}
 
-		if (((*phys_addr) != 0)                         &&
-            (vendor->address != (*phys_addr)))
+		if (mtk_check_vendor_base (root_cell.config, vendor,
+		                           config_descr->irq_status_map_size * BITS_PER_U32) != 0)
 		{
 			return (-EINVAL);
 		}
 
-        (*phys_addr) = vendor->address;
-	}
-
-    return (0);
-}                          
-
-/* Mask the EINTs in bitmap, which change their owner. */
-static void mask_eints (const u32*  bitmap)
-{
-	size_t pos;
-
-
-	for (pos = 0; pos < ARRAY_SIZE (root_cell.arch.eint_bitmap); pos++)
-	{
-		if (bitmap [pos] != 0)
+		found = find_block (vendor->address);
+		if (found < 0)
 		{
-			mmio_write32 ((void*) (((unsigned long) virt_addr) + config_descr->mask_set_reg + (pos * sizeof (u32))), bitmap [pos]);
+			if (num_blocks >= MTK_EINT_MAX_BLOCKS)
+			{
+				printk ("ERROR: more than %u EINT blocks\n", (unsigned int) MTK_EINT_MAX_BLOCKS);
+				return (-E2BIG);
+			}
+			found = (int) num_blocks;
+			blocks [num_blocks].phys = vendor->address;
+			num_blocks++;
+		}
+
+		/* A block has as many words as its last EINT named needs. */
+		for (pos = 0; pos < ARRAY_SIZE (vendor->bitmap); pos++)
+		{
+			words = (vendor->base / BITS_PER_U32) + pos + 1;
+			if ((vendor->bitmap [pos] != 0) &&
+			    (blocks [found].words < words))
+			{
+				blocks [found].words = words;
+			}
 		}
 	}
+
+	words = 0;
+	for (b = 0; b < num_blocks; b++)
+	{
+		blocks [b].first = words;
+		words += blocks [b].words;
+	}
+
+	if (words > ARRAY_SIZE (lines))
+	{
+		printk ("ERROR: the EINT blocks have %u status words, more than %u\n",
+		        words, (unsigned int) (ARRAY_SIZE (lines)));
+		return (-E2BIG);
+	}
+
+	FOR_EACH_VENDOR (vendor, root_cell.config, cnt)
+	{
+		if (vendor->type != JAILHOUSE_VENDOR_MTK_EINT)
+		{
+			continue;
+		}
+
+		b = (unsigned int) find_block (vendor->address);
+		for (pos = 0; pos < ARRAY_SIZE (vendor->bitmap); pos++)
+		{
+			if (vendor->bitmap [pos] != 0)
+			{
+				lines [blocks [b].first + (vendor->base / BITS_PER_U32) + pos] |= vendor->bitmap [pos];
+			}
+		}
+	}
+
+	return (0);
 }
 
 int mtk_eint_cell_init (struct cell*  cell)
 {
-	size_t                         pos;
-	unsigned int                   cnt;
-	unsigned long                  address = 0;
+	unsigned int                   pos, cnt, b, word;
+	int                            found;
 	const struct jailhouse_vendor_resource* vendor;
 
 
@@ -720,46 +834,59 @@ int mtk_eint_cell_init (struct cell*  cell)
 		}
 
 		/* Verify that the EINT entries in the cell description are valid. */
-		if (mtk_check_vendor_base (cell->config, vendor, sizeof (cell->arch.eint_bitmap) * 8) != 0)
+		if (mtk_check_vendor_base (cell->config, vendor,
+		                           config_descr->irq_status_map_size * BITS_PER_U32) != 0)
 		{
 			return (-EINVAL);
 		}
 
-        /* Only one EINT address per cell is supported. */
-		if ((address != 0)                         &&
-	        (vendor->address != address))
+		/* An entry names one of the blocks of the root cell. */
+		found = find_block (vendor->address);
+		if (found < 0)
 		{
+			printk ("ERROR: Cell \"%s\": EINT entry for 0x%lx, which is no "
+			        "EINT block of the root cell\n", cell->config->name,
+			        (unsigned long) vendor->address);
 			return (-EINVAL);
 		}
 
-		address = vendor->address;
-
-		/* Copy the EINT entries. */
+		/* Copy the EINT entries. Words beyond the block's hold no EINT */
+		/* of the root cell, so a cell cannot take one there.           */
 		for (pos = 0; pos < ARRAY_SIZE (vendor->bitmap); pos++)
 		{
-			cell->arch.eint_bitmap [(vendor->base / (sizeof (vendor->bitmap [0]) * 8)) + pos] |= vendor->bitmap [pos];
+			word = (vendor->base / BITS_PER_U32) + pos;
+			if (vendor->bitmap [pos] == 0)
+			{
+				continue;
+			}
+			if (word >= blocks [found].words)
+			{
+				return (-EBUSY);
+			}
+			cell->arch.eint_bitmap [blocks [found].first + word] |= vendor->bitmap [pos];
 		}
 	}
 
-	/* The entries must name the block that the root cell names. */
-	if ((address != 0) && (address != block_phys))
+	/* Every cell gets every block, mediated: one that names no EINT of a */
+	/* block reads 0 there, and its writes are dropped and reported.      */
+	for (b = 0; b < num_blocks; b++)
 	{
-		return (-EINVAL);
-	}
-
-	if (block_phys != 0)
-	{
-		int ret = mtk_check_cell (cell, block_phys, config_descr->reg_size,
-		                          cell->arch.eint_bitmap, root_cell.arch.eint_bitmap,
-		                          ARRAY_SIZE (cell->arch.eint_bitmap));
+		int ret = mtk_check_cell (cell, blocks [b].phys, config_descr->reg_size,
+		                          &cell->arch.eint_bitmap [blocks [b].first],
+		                          &root_cell.arch.eint_bitmap [blocks [b].first],
+		                          blocks [b].words);
 
 		if (ret != 0)
 		{
 			return (ret);
 		}
+	}
 
+	for (b = 0; b < num_blocks; b++)
+	{
 	   	/* Register handler. */
-		mmio_region_register (cell, block_phys, config_descr->reg_size, eint_handle_access, (void*) block_phys);
+		mmio_region_register (cell, blocks [b].phys, config_descr->reg_size,
+		                      eint_handle_access, (void*) (unsigned long) b);
 	}
 
     /* And lastly, remove the EINT entries from the root cell. */
@@ -770,10 +897,7 @@ int mtk_eint_cell_init (struct cell*  cell)
 			root_cell.arch.eint_bitmap [pos] &= ~(cell->arch.eint_bitmap [pos]);
 		}
 
-		if (virt_addr != NULL)
-		{
-			mask_eints (cell->arch.eint_bitmap);
-		}
+		mask_eints (cell->arch.eint_bitmap);
     }
 
 	return (0);
@@ -781,37 +905,19 @@ int mtk_eint_cell_init (struct cell*  cell)
 
 void mtk_eint_cell_exit (struct cell*  cell)
 {
-	size_t                         pos;
-	unsigned int                   cnt;
-	const struct jailhouse_vendor_resource* vendor;
+	unsigned int pos;
 
 
-	if ((config_descr != NULL) && 
+	if ((config_descr != NULL) &&
         (cell != &root_cell))
 	{
-		if (virt_addr != NULL)
-		{
-			mask_eints (cell->arch.eint_bitmap);
-		}
+		mask_eints (cell->arch.eint_bitmap);
 
-		/* Return the EINT entries to the root cell. */
+		/* Return the EINT entries to the root cell, those that the */
+		/* root cell's entries name.                                */
 		for (pos = 0; pos < ARRAY_SIZE (cell->arch.eint_bitmap); pos++)
 		{
-			root_cell.arch.eint_bitmap [pos] |= cell->arch.eint_bitmap [pos];
-		}
-
-		/* Mask out bits which were not part of the root cell. */
-		FOR_EACH_VENDOR (vendor, root_cell.config, cnt)
-		{
-			if (vendor->type != JAILHOUSE_VENDOR_MTK_EINT)
-			{
-				continue;
-			}	
-
-			for (pos = 0; pos < ARRAY_SIZE (vendor->bitmap); pos++)
-			{
-				root_cell.arch.eint_bitmap [(vendor->base / (sizeof (vendor->bitmap [0]) * 8)) + pos] &= vendor->bitmap [pos];
-			}
+			root_cell.arch.eint_bitmap [pos] |= cell->arch.eint_bitmap [pos] & lines [pos];
 		}
 	}
 }
@@ -826,24 +932,56 @@ void mtk_eint_cell_reset (struct cell*  cell)
 {
 	if ((config_descr != NULL) &&
 	    (cell != &root_cell)   &&
-	    (virt_addr != NULL))
+	    (num_blocks != 0))
 	{
 		mask_eints (cell->arch.eint_bitmap);
 		irqchip_release_shared_irqs (cell);
 	}
 }
 
+/*
+ * One region per EINT block for every cell: the blocks that the root
+ * cell's entries name. This is also asked for the root cell before the
+ * units are initialized, so it is counted from the root cell's entries.
+ */
 unsigned int mtk_eint_mmio_count_regions (struct cell*  cell)
 {
-	/* Only one MMIO EINT region handler per cell. */
-	return (1);
+	const struct jailhouse_vendor_resource* vendor;
+	const struct jailhouse_vendor_resource* other;
+	unsigned int                            cnt, n, count = 0;
+
+
+	FOR_EACH_VENDOR (vendor, root_cell.config, cnt)
+	{
+		if (vendor->type != JAILHOUSE_VENDOR_MTK_EINT)
+		{
+			continue;
+		}
+
+		/* Count an address at its first entry. */
+		FOR_EACH_VENDOR (other, root_cell.config, n)
+		{
+			if (other == vendor)
+			{
+				count++;
+				break;
+			}
+			if ((other->type == JAILHOUSE_VENDOR_MTK_EINT) &&
+			    (other->address == vendor->address))
+			{
+				break;
+			}
+		}
+	}
+
+	return (count);
 }
 
 int mtk_eint_init (const eint_layout_t*  eint_config_descr,
                    u16                   eint_irq_id)
 {
-	int           ret = 0;
-    unsigned long phys_addr = 0;
+	int          ret = 0;
+	unsigned int b;
 
 
     if (eint_config_descr == NULL)
@@ -854,66 +992,41 @@ int mtk_eint_init (const eint_layout_t*  eint_config_descr,
     /* The cells' vendor entries are handled here, see mtk_check_vendor_types (). */
     vendor_resources_handled = true;
 
-	if (virt_addr == NULL)
+	if (config_descr == NULL)
 	{
-		/* Create hypervisor paging for EINT access. */
-        /* This is only done once with the root cell. */
-        ret = get_phys_addr (&root_cell, &phys_addr);
-        block_phys = phys_addr;
-		if (ret != 0)
-		{
-			return (ret);
-		}
-
-        if (phys_addr != 0)
-        {
-            virt_addr = paging_map_device (phys_addr, eint_config_descr->reg_size);
-            if (virt_addr == NULL)
-            {
-                return (-ENOMEM);
-            }
-        }
-
-        /* Set the config_descr before registering the IRQ handler. */
+        /* The blocks are taken from the root cell's entries once. */
         config_descr = eint_config_descr;
         irq_id = eint_irq_id;
 
-        /* Only register an IRQ handler for a non-zero IRQ ID. */
-        if (eint_irq_id != 0)
+        ret = find_blocks ();
+
+        /* Create hypervisor paging for EINT access. */
+        for (b = 0; (ret == 0) && (b < num_blocks); b++)
         {
-            ret = irqchip_register_shared_irq (eint_irq_id, irq_target);
-            if (ret != 0)
+            blocks [b].virt = paging_map_device (blocks [b].phys, config_descr->reg_size);
+            if (blocks [b].virt == NULL)
             {
-                /* Cleanup if IRQ handler registration failed. */
-                if (virt_addr != NULL)
-                {
-                    paging_unmap_device (phys_addr, virt_addr, eint_config_descr->reg_size);
-
-                    virt_addr = NULL;
-                }
-
-                config_descr = NULL;
-
-                return (ret);
+                ret = -ENOMEM;
             }
         }
 
-        /* Initialize the root cell. */
-    	ret = mtk_eint_cell_init (&root_cell);
+        /* Only register an IRQ handler for a non-zero IRQ ID. */
+        if ((ret == 0) && (eint_irq_id != 0))
+        {
+            ret = irqchip_register_shared_irq (eint_irq_id, irq_target);
+        }
+
+        /* Initialize the root cell. The shared IRQ stays registered if */
+        /* this fails: the hypervisor setup fails anyway.               */
+        if (ret == 0)
+        {
+    	    ret = mtk_eint_cell_init (&root_cell);
+        }
 
     	if (ret != 0)
 	    {
-		    /* Cleanup if cell initialization failed. The shared IRQ */
-		    /* stays registered: the hypervisor setup fails anyway.  */
-
-    		if (virt_addr != NULL)
-	    	{
-                paging_unmap_device (phys_addr, virt_addr, eint_config_descr->reg_size);
-
-                virt_addr = NULL;
-	    	}
-
-            config_descr = NULL;
+		    /* Cleanup. */
+            mtk_eint_shutdown ();
 
             return (ret);
 	    }
@@ -924,22 +1037,25 @@ int mtk_eint_init (const eint_layout_t*  eint_config_descr,
 
 void mtk_eint_shutdown (void)
 {
-    unsigned long phys_addr;
+    unsigned int b;
 
 
     if (config_descr != NULL)
     {
         /* The shared IRQ goes with the hypervisor. */
 
-    	if (virt_addr != NULL)
-	    {
-            get_phys_addr (&root_cell, &phys_addr);
+        for (b = 0; b < num_blocks; b++)
+        {
+            if (blocks [b].virt != NULL)
+            {
+                paging_unmap_device (blocks [b].phys, blocks [b].virt, config_descr->reg_size);
+            }
+        }
 
-            paging_unmap_device (phys_addr, virt_addr, config_descr->reg_size);
-
-	    	virt_addr = NULL;
-	    }
-        
+        memset (blocks, 0, sizeof (blocks));
+        memset (lines, 0, sizeof (lines));
+        num_blocks = 0;
         config_descr = NULL;
+        irq_id = 0;
     }
 }

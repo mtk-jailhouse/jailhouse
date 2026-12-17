@@ -116,7 +116,12 @@ The MediaTek types:
 
 For types 1 to 3, the cell owns the 128 numbers from `base` whose bits are
 set; `base` is a multiple of 32, and `base` + 128 is at most 256. A cell may
-have several entries of a type, all naming the same block. The hypervisor
+have several entries of a type. Those of types 2 and 3 all name the same
+block. For type 1, a number is the bit of a pin interrupt in the block that
+`address` names: the root cell's entries name the EINT blocks, at most 8
+with at most 16 status words of 32 pin interrupts together, and the
+hypervisor reads their status in the order in which their addresses first
+appear; another cell's entries name some of these blocks. The hypervisor
 lets the cell change only the fields of what it owns, in registers it shares
 with other cells, and the cell must not map that block with a memory region.
 

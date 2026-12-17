@@ -22,8 +22,9 @@ struct arch_cell {
 
 	u32 irq_bitmap[1024/32];
 
-	/* pins owned in the MediaTek EINT, GPIO and clock gate blocks */
-	u32 eint_bitmap [256 / 32];
+	/* pins owned in the MediaTek EINT, GPIO and clock gate blocks; the */
+	/* words of all EINT blocks follow each other (mtk-common-eint.c)   */
+	u32 eint_bitmap [512 / 32];
 	u32 gpio_bitmap [256 / 32];
 	u32 clk_bitmap  [256 / 32];
 	/* the units whose dropped writes of the cell were reported */

@@ -17,6 +17,9 @@
 #include <jailhouse/mmio.h>
 
 
+/* The EINT blocks that the root cell's entries may name. */
+#define MTK_EINT_MAX_BLOCKS  8
+
 /* The register layout of an EINT block. */
 typedef struct
 {

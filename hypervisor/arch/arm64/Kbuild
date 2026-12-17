@@ -41,10 +41,9 @@ ifeq ($(mtk-soc),mt8188)
 lib-y += mtk-mt8188-clk.o mtk-mt8188-eint.o mtk-mt8188-gpio.o
 lib-y += mtk-mt8188-wdt.o
 else ifeq ($(mtk-soc),mt8189)
-# The MT8189 has no EINT unit: its EINTs are five blocks behind one
-# interrupt, which the engine does not handle. Its GPIO block has the
-# layout of the MT8188's, whose table serves both. GUESS: this includes the
-# set, clear and modify registers of the pin modes, which no source gives.
+# The MT8189 has no EINT unit yet. Its GPIO block has the layout of the
+# MT8188's, whose table serves both. GUESS: this includes the set, clear
+# and modify registers of the pin modes, which no source gives.
 lib-y += mtk-mt8189-clk.o mtk-mt8188-gpio.o mtk-mt8189-wdt.o
 else ifneq ($(CONFIG_SOC),)
 $(error CONFIG_SOC=$(CONFIG_SOC) is not supported, use CONFIG_SOC=mt8188, mt8370, mt8390, mt8189, mt8371 or mt8391)
