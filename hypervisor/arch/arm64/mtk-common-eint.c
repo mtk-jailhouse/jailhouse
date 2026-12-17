@@ -354,6 +354,12 @@ const eint_layout_t mtk_eint_generic_layout =
     .reg_size              = EINT_SIZE,
 
     .mask_set_reg = EINT_OFFSET_MASK_SET_0,
+
+    .sta_reg      = EINT_OFFSET_STA_0,
+    .ack_reg      = EINT_OFFSET_ACK_0,
+    .mask_reg     = EINT_OFFSET_MASK_0,
+    .mask_clr_reg = EINT_OFFSET_MASK_CLR_0,
+    .sens_reg     = EINT_OFFSET_SENS_0,
 };
 
 
@@ -428,6 +434,159 @@ static int find_block (unsigned long  address)
     return (-1);
 }
 
+/* The word of the register at reg that address is in, or -1. */
+static int reg_word (unsigned int   block,
+                     u32            reg,
+                     unsigned long  address)
+{
+    if ((address < reg) ||
+        (address >= (reg + (blocks [block].words * sizeof (u32)))))
+    {
+        return (-1);
+    }
+
+    return ((int) ((address - reg) / sizeof (u32)));
+}
+
+/*
+ * A cell's EINT that is pending and unmasked when the EINT IRQ is handed to
+ * the cell is masked until the cell completes it, so that the IRQ is free
+ * for all others meanwhile (irqchip_register_shared_irq ()). It is "shown"
+ * until the cell acknowledges it, masks it or unmasks it. An edge EINT is
+ * unmasked at the acknowledge. A level EINT is "acked" then, and unmasked
+ * when the cell ends its interrupt (irq_end ()), so that it fires again only
+ * if its source is still asserted. An EINT still shown when the cell ends
+ * its interrupt is delivered again, so an interrupt of the cell is on its
+ * way or in it while it shows one. The cell sees a held EINT as unmasked, a
+ * shown one as pending, an acked one as not pending.
+ */
+static void hold_view (unsigned int         block,
+                       struct mmio_access*  mmio)
+{
+    struct cell*  cell = this_cell ();
+    unsigned int  i;
+    int           w;
+
+
+    if (cell == &root_cell)
+    {
+        return;
+    }
+
+    w = reg_word (block, config_descr->sta_reg, mmio->address);
+    if (w >= 0)
+    {
+        i = blocks [block].first + (unsigned int) w;
+        mmio->value &= ~(cell->arch.eint_acked [i]);
+        mmio->value |= cell->arch.eint_shown [i];
+        return;
+    }
+
+    w = reg_word (block, config_descr->mask_reg, mmio->address);
+    if (w >= 0)
+    {
+        i = blocks [block].first + (unsigned int) w;
+        mmio->value &= ~(cell->arch.eint_shown [i] | cell->arch.eint_acked [i]);
+    }
+}
+
+/* A cell's write of the bits in mmio->value, done, under the lock. */
+static void hold_write (unsigned int         block,
+                        struct mmio_access*  mmio)
+{
+    struct cell*  cell = this_cell ();
+    unsigned int  i;
+    u32           bits, level;
+    int           w;
+
+
+    if (cell == &root_cell)
+    {
+        return;
+    }
+
+    w = reg_word (block, config_descr->ack_reg, mmio->address);
+    if (w >= 0)
+    {
+        i = blocks [block].first + (unsigned int) w;
+        bits = mmio->value & cell->arch.eint_shown [i];
+        if (bits == 0)
+        {
+            return;
+        }
+
+        cell->arch.eint_shown [i] &= ~bits;
+
+        level = bits & mmio_read32 (block_reg (block, config_descr->sens_reg + (w * sizeof (u32))));
+        cell->arch.eint_acked [i] |= level;
+
+        if ((bits & ~level) != 0)
+        {
+            mmio_write32 (block_reg (block, config_descr->mask_clr_reg + (w * sizeof (u32))),
+                          bits & ~level);
+        }
+        return;
+    }
+
+    /* The cell's own mask or unmask ends the hold. */
+    w = reg_word (block, config_descr->mask_set_reg, mmio->address);
+    if (w < 0)
+    {
+        w = reg_word (block, config_descr->mask_clr_reg, mmio->address);
+    }
+    if (w >= 0)
+    {
+        i = blocks [block].first + (unsigned int) w;
+        cell->arch.eint_shown [i] &= ~(mmio->value);
+        cell->arch.eint_acked [i] &= ~(mmio->value);
+    }
+}
+
+/* The cell has ended the EINT IRQ: unmask its acked EINTs. It gets the IRQ */
+/* again, on this CPU, if it still has a shown EINT.                          */
+static bool irq_end (u16           irq,
+                     struct cell*  cell)
+{
+    unsigned int b, w, i;
+    bool         again = false;
+
+
+    spin_lock (&lock);
+
+    for (b = 0; b < num_blocks; b++)
+    {
+        for (w = 0; w < blocks [b].words; w++)
+        {
+            i = blocks [b].first + w;
+            if (cell->arch.eint_acked [i] != 0)
+            {
+                mmio_write32 (block_reg (b, config_descr->mask_clr_reg + (w * sizeof (u32))),
+                              cell->arch.eint_acked [i]);
+                cell->arch.eint_acked [i] = 0;
+            }
+            if (cell->arch.eint_shown [i] != 0)
+            {
+                again = true;
+            }
+        }
+    }
+
+    spin_unlock (&lock);
+
+    return (again);
+}
+
+/* A cell that is reset or destroyed holds no EINT any more. */
+static void drop_hold (struct cell*  cell)
+{
+    spin_lock (&lock);
+
+    memset (cell->arch.eint_shown, 0, sizeof (cell->arch.eint_shown));
+    memset (cell->arch.eint_acked, 0, sizeof (cell->arch.eint_acked));
+
+    spin_unlock (&lock);
+}
+
 /* The bits of the cell's EINTs in the register that access_descr names. */
 static u32 addr_to_bitmap (unsigned int    block,
                            access_descr_t  access_descr)
@@ -460,6 +619,8 @@ static void handle_ro_access (unsigned int         block,
 
       		/* Only allow the bits for which access is allowed. */
 	    	mmio->value &= bitmap;
+
+            hold_view (block, mmio);
         }
         else
         {
@@ -488,6 +649,7 @@ static void handle_wo_access (unsigned int         block,
         {
             spin_lock (&lock);
             mmio_perform_access (blocks [block].virt, mmio);
+            hold_write (block, mmio);
             spin_unlock (&lock);
         }
         else if ((asked != 0)                 &&
@@ -642,7 +804,7 @@ static enum mmio_result eint_handle_access (void*                arg,
  */
 static struct cell* irq_target (u16  irq)
 {
-    u32          eint_sta = 0;
+    u32          eint_sta = 0, held;
     unsigned int b, w = 0;
     struct cell* cell;
 
@@ -661,6 +823,11 @@ static struct cell* irq_target (u16  irq)
             eint_sta = mmio_read32 (block_reg (b, config_descr->irq_status_map [w].reg)) &
                        config_descr->irq_status_map [w].mask &
                        lines [blocks [b].first + w];
+            if (eint_sta != 0)
+            {
+                /* Only unmasked ones, so never one of a cell's hold. */
+                eint_sta &= ~mmio_read32 (block_reg (b, config_descr->mask_reg + (w * sizeof (u32))));
+            }
             if (eint_sta != 0)
             {
                 break;
@@ -701,8 +868,25 @@ static struct cell* irq_target (u16  irq)
         return (NULL);
     }
 
-    /* NULL lets the standard IRQ handler do the work. */
-    return (cell);
+    if ((cell == NULL) || (cell == &root_cell))
+    {
+        /* NULL lets the standard IRQ handler do the work. */
+        return (cell);
+    }
+
+    /* Hand the IRQ over: the cell's pending EINTs are masked until it has */
+    /* completed them. Those it masked itself meanwhile are not held.      */
+    spin_lock (&lock);
+    held = cell->arch.eint_bitmap [blocks [b].first + w] & eint_sta &
+           ~mmio_read32 (block_reg (b, config_descr->mask_reg + (w * sizeof (u32))));
+    if (held != 0)
+    {
+        cell->arch.eint_shown [blocks [b].first + w] |= held;
+        mmio_write32 (block_reg (b, config_descr->mask_set_reg + (w * sizeof (u32))), held);
+    }
+    spin_unlock (&lock);
+
+    return ((held != 0) ? cell : NULL);
 }
 
 /* Mask the EINTs in bitmap, which change their owner. */
@@ -912,6 +1096,7 @@ void mtk_eint_cell_exit (struct cell*  cell)
         (cell != &root_cell))
 	{
 		mask_eints (cell->arch.eint_bitmap);
+		drop_hold (cell);
 
 		/* Return the EINT entries to the root cell, those that the */
 		/* root cell's entries name.                                */
@@ -924,10 +1109,7 @@ void mtk_eint_cell_exit (struct cell*  cell)
 
 /* A cell that is shut down, or started again in place, keeps its EINT    */
 /* entries. Its EINTs must not stay unmasked meanwhile: its CPUs are      */
-/* parked and take no interrupt, so an EINT of it would keep the shared   */
-/* EINT IRQ active, and Linux would get no EINT interrupt until the cell  */
-/* is started or destroyed. An EINT injected into the cell and not yet    */
-/* completed is released for the same reason.                            */
+/* parked and take no interrupt. They are masked, and no longer held.     */
 void mtk_eint_cell_reset (struct cell*  cell)
 {
 	if ((config_descr != NULL) &&
@@ -935,7 +1117,7 @@ void mtk_eint_cell_reset (struct cell*  cell)
 	    (num_blocks != 0))
 	{
 		mask_eints (cell->arch.eint_bitmap);
-		irqchip_release_shared_irqs (cell);
+		drop_hold (cell);
 	}
 }
 
@@ -1013,7 +1195,8 @@ int mtk_eint_init (const eint_layout_t*  eint_config_descr,
         /* Only register an IRQ handler for a non-zero IRQ ID. */
         if ((ret == 0) && (eint_irq_id != 0))
         {
-            ret = irqchip_register_shared_irq (eint_irq_id, irq_target, 0, NULL);
+            ret = irqchip_register_shared_irq (eint_irq_id, irq_target,
+                                               SHARED_IRQ_MASKED, irq_end);
         }
 
         /* Initialize the root cell. The shared IRQ stays registered if */

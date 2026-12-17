@@ -33,6 +33,13 @@ typedef struct
 
     /* MASK_SET registers, one bit per EINT, for EINTs changing owner. */
     u32  mask_set_reg;
+
+    /* The first words of the registers that a cell's held EINTs need. */
+    u32  sta_reg;
+    u32  ack_reg;
+    u32  mask_reg;
+    u32  mask_clr_reg;
+    u32  sens_reg;
 }   eint_layout_t;
 
 /* The layout of the MediaTek SoCs' EINT blocks (Linux: the generic set). */
