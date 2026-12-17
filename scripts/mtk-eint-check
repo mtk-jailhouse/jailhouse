@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+#
+# Jailhouse, a Linux-based partitioning hypervisor
+#
+# Copyright (c) MediaTek Inc., 2026
+#
+# Authors:
+#  Aary Patil <aary.patil@mediatek.com>
+#
+# This work is licensed under the terms of the GNU GPL, version 2.  See
+# the COPYING file in the top-level directory.
+#
+# Checks the MediaTek pin interrupt (EINT) entries of built cell files
+# against the kernel's tables. A cell file names a pin interrupt by its block
+# and its bit there; the pin that a line belongs to is in the kernel's
+# tables, not in a cell file. This script checks that each EINT of a cell
+# belongs to one of the cell's GPIO pins, from the EINT node of the SoC's
+# device tree (the blocks, and "mediatek,pins" where a SoC has several
+# blocks) and the SoC's pin table (the pin of each line). For each cell other
+# than the root cell it reports:
+#  - an entry that names no EINT block of the root cell;
+#  - a line that the kernel's table does not have;
+#  - a line that belongs to no pin (such as the PMIC's);
+#  - a line whose pin is not one of the cell's GPIO pins.
+# It exits with 1 if it reports anything.
+#
+# Example, for the Genio 510:
+#  scripts/mtk-eint-check \
+#    --dtsi <linux>/arch/arm64/boot/dts/mediatek/mt8188.dtsi \
+#    --pins <linux>/drivers/pinctrl/mediatek/pinctrl-mtk-mt8188.h \
+#    configs/arm64/genio-510-evk.cell configs/arm64/genio-510-evk-*.cell
+
+import argparse
+import os
+import re
+import struct
+import sys
+
+# Imports from directory containing this must be done before the following
+sys.path[0] = os.path.dirname(os.path.abspath(__file__)) + "/.."
+import pyjailhouse.config_parser as config_parser
+
+VENDOR_FORMAT = '=IQI4I'
+VENDOR_SIZE = struct.calcsize(VENDOR_FORMAT)
+VENDOR_MTK_EINT = 1
+VENDOR_MTK_GPIO = 2
+
+
+def vendor_entries(data, count):
+    """The vendor entries, the last array of a cell's configuration."""
+    if count * VENDOR_SIZE > len(data):
+        raise RuntimeError('vendor entries beyond the end of the file')
+    entries = []
+    offs = len(data) - count * VENDOR_SIZE
+    for n in range(count):
+        (vtype, address, base, *bitmap) = \
+            struct.unpack_from(VENDOR_FORMAT, data, offs)
+        if vtype not in (1, 2, 3, 4):
+            raise RuntimeError('vendor entry %d has type %d' % (n, vtype))
+        entries.append((vtype, address, base, bitmap))
+        offs += VENDOR_SIZE
+    return entries
+
+
+def numbers(entries, vtype):
+    """(address, number) of every bit set in entries of vtype."""
+    result = set()
+    for (t, address, base, bitmap) in entries:
+        if t != vtype:
+            continue
+        for word in range(len(bitmap)):
+            for bit in range(32):
+                if bitmap[word] & (1 << bit):
+                    result.add((address, base + word * 32 + bit))
+    return result
+
+
+def cells(text):
+    """The numbers in each <...> group of a property value."""
+    return [[int(v, 0) for v in g.split()]
+            for g in re.findall(r'<([^>]*)>', text)]
+
+
+def eint_lines(dtsi):
+    """{(block address, bit): line} from the EINT node of a device tree."""
+    text = open(dtsi).read()
+    m = re.search(r'compatible\s*=\s*"mediatek,mtk-eint";(.*?)\n\t\t};',
+                  text, re.S)
+    if not m:
+        raise RuntimeError('%s: no "mediatek,mtk-eint" node' % dtsi)
+    node = m.group(1)
+
+    reg = re.search(r'\breg\s*=\s*(.*?);', node, re.S)
+    blocks = [(g[0] << 32) | g[1] for g in cells(reg.group(1))]
+
+    pins = re.search(r'mediatek,pins\s*=\s*(.*?);', node, re.S)
+    if pins:
+        return {(blocks[g[1]], g[2]): g[0] for g in cells(pins.group(1))}
+
+    # without a table: one block, line n is bit n
+    total = re.search(r'mediatek,total-pin-number\s*=\s*<(\w+)>', node)
+    if len(blocks) != 1 or not total:
+        raise RuntimeError('%s: no "mediatek,pins" for %d blocks' %
+                           (dtsi, len(blocks)))
+    return {(blocks[0], n): n for n in range(int(total.group(1), 0))}
+
+
+def line_pins(header):
+    """
+    {line: pin} from a pinctrl-mtk-*.h pin table. An entry whose only
+    function is MTK_FUNCTION(0, NULL) is a placeholder for a line without a
+    pad (such as the PMIC's) and is left out.
+    """
+    text = open(header).read()
+    result = {}
+    for entry in text.split('MTK_PIN(')[1:]:
+        m = re.match(r'\s*(\d+),\s*"[^"]*",\s*'
+                     r'MTK_EINT_FUNCTION\(\s*\w+,\s*(\w+)\s*\)', entry)
+        if not m or m.group(2) == 'NO_EINT_SUPPORT':
+            continue
+        functions = re.findall(r'MTK_FUNCTION\(\s*\w+,\s*([^)]*)\)',
+                               entry.split('MTK_PIN(')[0])
+        if functions == ['NULL']:
+            continue
+        result[int(m.group(2), 0)] = int(m.group(1))
+    if not result:
+        raise RuntimeError('%s: no pin table' % header)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description='Check the MediaTek EINT entries of cell files.')
+    parser.add_argument('--dtsi', required=True,
+                        help='the SoC device tree with the EINT node')
+    parser.add_argument('--pins', required=True,
+                        help='the SoC pin table (pinctrl-mtk-*.h)')
+    parser.add_argument('root', help='the root cell configuration')
+    parser.add_argument('cell', nargs='*', help='other cell configurations')
+    args = parser.parse_args()
+
+    try:
+        lines = eint_lines(args.dtsi)
+        pins = line_pins(args.pins)
+
+        data = open(args.root, 'rb').read()
+        root = config_parser.SystemConfig(data).root_cell
+        root_blocks = {a for (t, a, b, m) in
+                       vendor_entries(data, root.num_vendor_resources)
+                       if t == VENDOR_MTK_EINT}
+    except (RuntimeError, OSError, AttributeError) as e:
+        print('mtk-eint-check: %s' % e, file=sys.stderr)
+        return 2
+
+    found = 0
+    checked = 0
+    for path in args.cell:
+        try:
+            data = open(path, 'rb').read()
+            cell = config_parser.CellConfig(data)
+            entries = vendor_entries(data, cell.num_vendor_resources)
+        except (RuntimeError, OSError) as e:
+            print('%s: %s' % (path, e))
+            found += 1
+            continue
+
+        gpio = {n for (a, n) in numbers(entries, VENDOR_MTK_GPIO)}
+        for (address, bit) in sorted(numbers(entries, VENDOR_MTK_EINT)):
+            where = '%s: cell "%s", EINT block 0x%x bit %d' % \
+                (path, cell.name, address, bit)
+            if address not in root_blocks:
+                print('%s: no EINT block of the root cell' % where)
+            elif (address, bit) not in lines:
+                print('%s: no line in the kernel\'s table' % where)
+            elif lines[(address, bit)] not in pins:
+                print('%s: line %d belongs to no pin' %
+                      (where, lines[(address, bit)]))
+            elif pins[lines[(address, bit)]] not in gpio:
+                print('%s: line %d is GPIO %d, not one of the cell\'s pins' %
+                      (where, lines[(address, bit)],
+                       pins[lines[(address, bit)]]))
+            else:
+                checked += 1
+                continue
+            found += 1
+
+    print('%d cells, %d EINT lines of their GPIO pins, %d reported' %
+          (len(args.cell), checked, found))
+    return 1 if found else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
