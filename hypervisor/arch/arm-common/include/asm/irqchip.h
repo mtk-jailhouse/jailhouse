@@ -51,6 +51,7 @@ struct irqchip {
 	void	(*eoi_irq)(u32 irqn, bool deactivate);
 	int	(*inject_irq)(u16 irq_id, u16 sender);
 	void	(*enable_maint_irq)(bool enable);
+	void	(*handle_eoi)(void);
 	bool	(*has_pending_irqs)(void);
 	int	(*get_pending_irq)(void);
 	void	(*inject_phys_irq)(u16 irq_id);
@@ -98,6 +99,7 @@ void irqchip_handle_irq(void);
 
 bool irqchip_has_pending_irqs(void);
 
+void irqchip_handle_eoi(void);
 void irqchip_inject_pending(void);
 void irqchip_set_pending(struct public_per_cpu *cpu_public, u16 irq_id);
 u32 irqchip_queued_sgis(u32 clear);
@@ -111,9 +113,23 @@ bool irqchip_root_shadow_route(struct mmio_access *mmio, unsigned int irq);
  * A shared IRQ stays with the root cell, also if other cells list it. Only
  * the root cell can configure it. On each occurrence, get_target returns the
  * cell to inject it into, or NULL for the cell of the receiving CPU.
+ *
+ * With SHARED_IRQ_MASKED, get_target masks the source of an occurrence
+ * before it returns a cell other than the root cell. The physical IRQ is
+ * then ended at once, and that cell gets a virtual IRQ without a physical
+ * one behind it; when the cell has ended it, end is called on the cell's
+ * CPU, and the cell gets the IRQ again on that CPU if end returns true.
+ * get_target runs on a root cell's CPU, as the IRQ is routed only to those.
+ * Not available with GICv2.
  */
+#define SHARED_IRQ_MASKED	(1 << 0)
+
 int irqchip_register_shared_irq(u16 irq_id,
-				struct cell *(*get_target)(u16 irq_id));
+				struct cell *(*get_target)(u16 irq_id),
+				unsigned int flags,
+				bool (*end)(u16 irq_id, struct cell *cell));
+bool irqchip_shared_irq_virtual(u16 irq_id);
+void irqchip_shared_irq_ended(u16 irq_id);
 
 #endif /* __ASSEMBLY__ */
 #endif /* _JAILHOUSE_ASM_IRQCHIP_H */

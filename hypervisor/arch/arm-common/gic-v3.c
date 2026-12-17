@@ -719,6 +719,7 @@ static void gicv3_eoi_irq(u32 irq_id, bool deactivate)
 
 static int gicv3_inject_irq(u16 irq_id, u16 sender)
 {
+	bool virtual = !is_sgi(irq_id) && irqchip_shared_irq_virtual(irq_id);
 	unsigned int n;
 	int free_lr = -1;
 	u32 elsr;
@@ -747,11 +748,19 @@ static int gicv3_inject_irq(u16 irq_id, u16 sender)
 			continue;
 
 		/*
-		 * An SGI that the cell is still handling becomes pending
-		 * again, as on real hardware. Hardware IRQs cannot, as their
-		 * physical counterpart is still active.
+		 * A virtual shared IRQ that the cell has ended, waiting for
+		 * gicv3_handle_eoi(), is no longer there.
 		 */
-		if (is_sgi(irq_id) &&
+		if (virtual && (lr & ICH_LR_PENDACTIVE) == ICH_LR_INVALID)
+			continue;
+
+		/*
+		 * An SGI or a virtual shared IRQ that the cell is still
+		 * handling becomes pending again, as on real hardware.
+		 * Hardware IRQs cannot, as their physical counterpart is still
+		 * active.
+		 */
+		if ((is_sgi(irq_id) || virtual) &&
 		    (lr & ICH_LR_PENDACTIVE) == ICH_LR_ACTIVE) {
 			gicv3_write_lr(n, lr | ICH_LR_PENDING);
 			return 0;
@@ -767,7 +776,10 @@ static int gicv3_inject_irq(u16 irq_id, u16 sender)
 	/* Only group 1 interrupts */
 	lr |= ICH_LR_GROUP_BIT;
 	lr |= ICH_LR_PENDING;
-	if (!is_sgi(irq_id)) {
+	if (virtual) {
+		/* its end is reported by a maintenance IRQ */
+		lr |= ICH_LR_SGI_EOI;
+	} else if (!is_sgi(irq_id)) {
 		lr |= ICH_LR_HW_BIT;
 		lr |= (u64)irq_id << ICH_LR_PHYS_ID_SHIFT;
 	}
@@ -776,6 +788,26 @@ static int gicv3_inject_irq(u16 irq_id, u16 sender)
 	gicv3_write_lr(free_lr, lr);
 
 	return 0;
+}
+
+/*
+ * Entries that the cell has ended and that asked for it (ICH_LR_SGI_EOI): free
+ * them and report the end. Until then they are not shown as empty.
+ */
+static void gicv3_handle_eoi(void)
+{
+	unsigned int n;
+	u32 eisr;
+	u64 lr;
+
+	arm_read_sysreg(ICH_EISR_EL2, eisr);
+	for (n = 0; n < gic_num_lr; n++) {
+		if (!((eisr >> n) & 1))
+			continue;
+		lr = gicv3_read_lr(n);
+		gicv3_write_lr(n, 0);
+		irqchip_shared_irq_ended((u16)lr);
+	}
 }
 
 static void gicv3_enable_maint_irq(bool enable)
@@ -890,6 +922,7 @@ const struct irqchip gicv3_irqchip = {
 	.send_sgi = gicv3_send_sgi,
 	.inject_irq = gicv3_inject_irq,
 	.enable_maint_irq = gicv3_enable_maint_irq,
+	.handle_eoi = gicv3_handle_eoi,
 	.has_pending_irqs = gicv3_has_pending_irqs,
 	.get_pending_irq = gicv3_get_pending_irq,
 	.inject_phys_irq = gicv3_inject_phys_irq,

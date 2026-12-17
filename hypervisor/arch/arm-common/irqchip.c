@@ -46,7 +46,9 @@ static struct irqchip irqchip;
 
 static struct {
 	u16 irq_id;
+	unsigned int flags;
 	struct cell *(*get_target)(u16 irq_id);
+	bool (*end)(u16 irq_id, struct cell *cell);
 	/* the cell that got the last occurrence */
 	struct cell *cell;
 } shared_irqs[MAX_SHARED_IRQS];
@@ -260,6 +262,19 @@ static bool irqchip_handle_phys_irq(u32 irq_id, unsigned int count_event)
 	for (n = 0; n < num_shared_irqs; n++)
 		if (shared_irqs[n].irq_id == irq_id) {
 			cell = shared_irqs[n].get_target(irq_id);
+			if ((shared_irqs[n].flags & SHARED_IRQ_MASKED) &&
+			    cell && cell != &root_cell) {
+				/*
+				 * The source is masked: end the physical IRQ
+				 * now, the cell gets a virtual one.
+				 */
+				shared_irqs[n].cell = cell;
+				this_cpu_public()->stats[JAILHOUSE_CPU_STAT_VMEXITS_VIRQ] +=
+					count_event;
+				irqchip_set_pending(public_per_cpu(first_cpu(cell->cpu_set)),
+						    irq_id);
+				return true;
+			}
 			if (!cell)
 				cell = this_cell();
 			shared_irqs[n].cell = cell;
@@ -384,6 +399,13 @@ void irqchip_set_pending(struct public_per_cpu *cpu_public, u16 irq_id)
 		irqchip.enable_maint_irq(true);
 	else
 		irqchip_send_sgi(cpu_public->cpu_id, SGI_INJECT);
+}
+
+/* Reports the ends of virtual shared IRQs on this CPU (maintenance IRQ). */
+void irqchip_handle_eoi(void)
+{
+	if (irqchip.handle_eoi)
+		irqchip.handle_eoi();
 }
 
 void irqchip_inject_pending(void)
@@ -698,19 +720,29 @@ void irqchip_release_shared_irqs(struct cell *cell)
 {
 	unsigned int n;
 
-	/* a shared IRQ injected into the cell may not have been completed */
+	/*
+	 * A shared IRQ injected into the cell may not have been completed. One
+	 * with SHARED_IRQ_MASKED was ended when it was injected.
+	 */
 	for (n = 0; n < num_shared_irqs; n++)
-		if (shared_irqs[n].cell == cell)
+		if (shared_irqs[n].cell == cell &&
+		    !(shared_irqs[n].flags & SHARED_IRQ_MASKED))
 			mmio_write32(gicd_base + GICD_ICACTIVER +
 				     shared_irqs[n].irq_id / 32 * 4,
 				     1 << (shared_irqs[n].irq_id % 32));
 }
 
 int irqchip_register_shared_irq(u16 irq_id,
-				struct cell *(*get_target)(u16 irq_id))
+				struct cell *(*get_target)(u16 irq_id),
+				unsigned int flags,
+				bool (*end)(u16 irq_id, struct cell *cell))
 {
 	/* without trapped IRQs, there is no way to redirect them */
 	if (sdei_available)
+		return trace_error(-ENOSYS);
+
+	/* the end of a virtual IRQ is only reported with GICv3 */
+	if ((flags & SHARED_IRQ_MASKED) && !irqchip.handle_eoi)
 		return trace_error(-ENOSYS);
 
 	if (irq_id < 32 || !irqchip_irq_in_cell(&root_cell, irq_id))
@@ -720,10 +752,47 @@ int irqchip_register_shared_irq(u16 irq_id,
 		return trace_error(-ENOMEM);
 
 	shared_irqs[num_shared_irqs].irq_id = irq_id;
+	shared_irqs[num_shared_irqs].flags = flags;
 	shared_irqs[num_shared_irqs].get_target = get_target;
+	shared_irqs[num_shared_irqs].end = end;
 	num_shared_irqs++;
 
 	return 0;
+}
+
+/*
+ * True for a shared IRQ with SHARED_IRQ_MASKED on a CPU of a cell other than
+ * the root cell: it is injected there without a physical IRQ behind it.
+ */
+bool irqchip_shared_irq_virtual(u16 irq_id)
+{
+	unsigned int n;
+
+	if (this_cell() == &root_cell)
+		return false;
+
+	for (n = 0; n < num_shared_irqs; n++)
+		if (shared_irqs[n].irq_id == irq_id)
+			return shared_irqs[n].flags & SHARED_IRQ_MASKED;
+
+	return false;
+}
+
+/*
+ * The cell of this CPU has ended a virtual shared IRQ. It gets the IRQ again
+ * if the unit says so; called from the maintenance IRQ, which injects the
+ * pending IRQs right after.
+ */
+void irqchip_shared_irq_ended(u16 irq_id)
+{
+	unsigned int n;
+
+	for (n = 0; n < num_shared_irqs; n++)
+		if (shared_irqs[n].irq_id == irq_id &&
+		    (shared_irqs[n].flags & SHARED_IRQ_MASKED) &&
+		    shared_irqs[n].end &&
+		    shared_irqs[n].end(irq_id, this_cell()))
+			irqchip_set_pending(this_cpu_public(), irq_id);
 }
 
 static void irqchip_cell_exit(struct cell *cell)

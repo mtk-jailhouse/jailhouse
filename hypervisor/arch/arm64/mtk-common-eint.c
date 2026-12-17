@@ -1013,7 +1013,7 @@ int mtk_eint_init (const eint_layout_t*  eint_config_descr,
         /* Only register an IRQ handler for a non-zero IRQ ID. */
         if ((ret == 0) && (eint_irq_id != 0))
         {
-            ret = irqchip_register_shared_irq (eint_irq_id, irq_target);
+            ret = irqchip_register_shared_irq (eint_irq_id, irq_target, 0, NULL);
         }
 
         /* Initialize the root cell. The shared IRQ stays registered if */
